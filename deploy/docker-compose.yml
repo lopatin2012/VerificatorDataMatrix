@@ -5,6 +5,11 @@
 #
 #   docker compose up -d --build
 #
+# The repository is bind-mounted into /app, so after `git pull` a plain
+# `docker compose restart` picks up code and webui changes without a rebuild.
+# Rebuild (`docker compose up -d --build`) only when requirements.txt or the
+# Dockerfile changes.
+#
 # Set WEB_NETWORK if the Caddy project uses another network.
 name: datamatrix
 
@@ -14,6 +19,10 @@ services:
       context: ..
     image: datamatrix-verifier:latest
     restart: unless-stopped
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ..:/app:ro
     logging:
       driver: json-file
       options:

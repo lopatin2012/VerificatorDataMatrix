@@ -19,6 +19,24 @@ docker compose up -d --build
 WEB_NETWORK=my_caddy_network docker compose up -d --build
 ```
 
+## Обновление кода
+
+Код репозитория монтируется в контейнер (`..:/app:ro`), поэтому после
+`git pull` достаточно перезапустить контейнер — изменения подхватятся без
+пересборки:
+
+```bash
+git pull
+docker compose restart
+```
+
+Пересборка нужна только если изменились `requirements.txt` или `Dockerfile`:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
 ## Caddy
 
 Замените конфиг Caddy на `deploy/Caddyfile` (сначала сделайте резервную копию)
