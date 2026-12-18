@@ -118,13 +118,18 @@ function fallbackCopy(text) {
   const ta = document.createElement("textarea");
   ta.value = text;
   ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  ta.style.top = "0";
   ta.style.opacity = "0";
-  document.body.appendChild(ta);
+  // A modal <dialog> makes everything outside it inert, so the textarea must
+  // live inside the open dialog for focus/select/execCommand to work.
+  const host = document.querySelector("dialog[open]") || document.body;
+  host.appendChild(ta);
   ta.focus();
   ta.select();
   let ok = false;
   try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-  document.body.removeChild(ta);
+  host.removeChild(ta);
   return ok;
 }
 
