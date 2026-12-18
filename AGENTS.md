@@ -47,11 +47,12 @@ typecheck, formatter, or codegen config — don't invent one.
 - `samples/`, `training/`, `models/`, `docs/` are `.gitignore`d and absent from
   this checkout (the owner's calibration set grows under `samples/new_codes/`).
   `docs/` holds CRPT API PDFs and must never be committed.
-- `test_image_codes/` (12 real product-pack photos, absent from this checkout)
-  is `.gitignore`d, so `git add .` cannot stage customer packaging; it also
-  stays out of the Docker image. Use it for manual decode checks.
-- `webui/` is served statically: never write generated files there. The old
-  `webui/_report.pdf` leftover was deleted; PDFs go to `PDF_DIR` (temp).
+- `test_image_codes/` (12 real product-pack photos when present locally) is
+  `.gitignore`d and not in git, so `git add .` cannot stage customer packaging;
+  it also stays out of the Docker image. Use it for manual decode checks.
+- `webui/` is served statically: never write generated files there. PDFs go to
+  `PDF_DIR` (temp); a stale untracked `webui/_report.pdf` may exist locally —
+  don't commit it.
 - Use `-X utf8` when piping Cyrillic output to files (console may mojibake).
 - `LICENSE` is MIT, Copyright (c) 2026 Maxim Lopatin; keep it and the README
   license section.
@@ -60,7 +61,8 @@ typecheck, formatter, or codegen config — don't invent one.
 
 `main.py --selftest` (`selftest.py`) is self-contained: GS1 parsing/validation
 (including GS-separated variable fields and dates) plus synthetic solid, dotted,
-and inverted DataMatrix decode and geometry/grading regressions (45 checks). It
+and inverted DataMatrix decode, geometry/grading and ECC200 recovery regressions
+(47 checks). It
 asserts that dimensions are reported in source microns, that a rectangular
 ECC200 symbol (12x26) is not penalised for its aspect ratio, that the default
 calibration is flagged, that report values use a decimal comma, that
@@ -138,7 +140,14 @@ in git, so still verify decode/geometry changes manually against
   symbols it stays `None` and `grade.py` falls back to 1.0.
 - `core/nn_locator.py` — optional ResNet18 corner regressor, lazy `torch`
   import; missing torch is silently ignored. Last-resort crop-then-decode.
-- `core/grade.py` — parameter grades 0–4, overall = minimum. Thresholds are
+- `core/recover.py` - damaged/dotted DataMatrix recovery: DoG dot detection,
+  square label candidates, FFT+ICP affine lattice fit (10-26 square sizes,
+  `VERSIONS` table), ECC200 placement + RS correction; `decode_grid` takes
+  cells `0/1/2` (light/dark/unknown) and brute-forces up to 12 unknown cells
+  across all 8 orientations. Uses zxing-generated canonical templates per size
+  to rebuild a standard grid for `is_pure` decode. Tested on owner's dotted
+  20x20 GS1 photos (`test_image_codes/` when present).
+- `core/grade.py` - parameter grades 0-4, overall = minimum. Thresholds are
   approximate (see Known gaps). Parameter names are exact Russian strings that
   `problem_regions` and the UI match; renaming one silently breaks the heatmap.
   Axial non-uniformity compares the physical **module pitch** along X/Y, never
@@ -186,8 +195,11 @@ in git, so still verify decode/geometry changes manually against
   `/api/result/<id>`, `/api/reanalyze`.
   `/api/analyze` accepts an optional `um_per_px` form field (comma or dot,
   must be > 0; invalid values return 400) and stores calibration fields in the
-  payload; the calibration input is persisted in `localStorage`. `analyze_all`
-  runs under `ANALYZE_LOCK` (one at a time). The UI has a HRI copy button and
+  payload; the calibration input is persisted in `localStorage`. `/api/recover`
+  accepts multipart `image` (optional `size`, `x/y/w/h`) for automatic dotted
+  recovery, or JSON `{size, cells}` to re-check an edited `0/1/2` matrix; it
+  returns `{ok, size, cells, content, content_raw, errors_corrected, ...}`.
+  `analyze_all` runs under `ANALYZE_LOCK` (one at a time). The UI has a HRI copy button and
   chips built with `textContent` (never innerHTML for barcode data). Upload cap
   is 25 MB (`MAX_CONTENT_LENGTH`); a 413
   returns JSON. PDFs go to `PDF_DIR` (a temp dir), never `webui/`.
@@ -214,7 +226,11 @@ in git, so still verify decode/geometry changes manually against
   with `replaceId`) work without server state. On wide screens the page is
   `100vh` with no body scroll; the health/diag cards scroll internally. At
   <=1300px it becomes a single scrolling column on purpose; the dialog uses
-  `result.module_px_x`.
+  `result.module_px_x`. The «🩹 Восстановить код» button opens
+  `#recoverdialog`: it posts the current `state.lastFile` to `/api/recover`,
+  renders the returned grid as clickable `.reccell` (dark/light/unknown),
+  re-checks edits as JSON, and offers copy raw/HRI. Editing a cell invalidates
+  the displayed result; `recoverState` resets when a different file is loaded.
 - `report.py` — `build_pdf` is used by the web service; it prints calibration
   (red warning + disclaimer), separates «Чтение: OK» from the quality verdict,
   adds the `Шкала 4/3/2/1` column, shows `res.symbology`, renders the GS1 table
@@ -224,7 +240,7 @@ in git, so still verify decode/geometry changes manually against
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.52`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.55`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.

@@ -17,6 +17,8 @@ from flask import (Flask, jsonify, request, send_file, send_from_directory)
 from PIL import Image
 
 import crpt
+import gs1
+from core.recover import decode_grid, recover_image
 from report import build_history_pdf, build_pdf
 from verifier import analyze_all, to_dict
 from version import VERSION
@@ -186,6 +188,64 @@ def api_history_pdf():
     return send_file(pdf_path, as_attachment=True,
                      download_name="history.pdf",
                      mimetype="application/pdf")
+
+
+def _recover_payload(res):
+    """Make recovery result JSON-safe and add GS1 status."""
+    if not isinstance(res, dict):
+        return {"ok": False, "error": "Нет результата"}
+    out = dict(res)
+    raw = out.get("content_raw")
+    if isinstance(raw, (bytes, bytearray)):
+        out["content_raw"] = bytes(raw).decode("latin-1")
+    out.pop("codewords", None)
+    if out.get("ok"):
+        out.setdefault("content", "")
+        if out.get("symbology") == "GS1 DataMatrix":
+            try:
+                elements = gs1.parse(out.get("content_raw") or "")
+                warnings = gs1.validate(elements)
+            except Exception:
+                warnings = []
+            out["gs1_status"] = "warn" if warnings else "ok"
+            out["gs1_warnings"] = warnings
+        else:
+            out["gs1_status"] = "none"
+            out["gs1_warnings"] = []
+    return out
+
+
+@app.post("/api/recover")
+def api_recover():
+    """Recover a damaged/dotted DataMatrix or re-check an edited module grid."""
+    data = request.get_json(silent=True)
+    if isinstance(data, dict) and isinstance(data.get("cells"), list):
+        cells = data["cells"]
+        res = decode_grid(cells)
+        return jsonify(_recover_payload(res))
+
+    f = request.files.get("image")
+    if f is None:
+        return jsonify({"ok": False, "error": "Изображение не получено"}), 400
+    img = _decode_image(f.read())
+    if img is None or img.size == 0:
+        return jsonify({"ok": False, "error": "Не удалось прочитать изображение"}), 400
+    crop = None
+    if all(request.form.get(k) for k in ("x", "y", "w", "h")):
+        try:
+            crop = tuple(float(request.form[k]) for k in ("x", "y", "w", "h"))
+        except ValueError:
+            crop = None
+    size_hint = None
+    raw_size = (request.form.get("size") or "").strip()
+    if raw_size.isdigit():
+        size_hint = int(raw_size)
+    try:
+        with ANALYZE_LOCK:
+            res = recover_image(img, crop=crop, size_hint=size_hint)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Ошибка восстановления: {exc}"}), 500
+    return jsonify(_recover_payload(res))
 
 
 @app.post("/api/pdf")

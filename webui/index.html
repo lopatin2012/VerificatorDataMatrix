@@ -68,6 +68,8 @@
                 title="Сбросить зум, панораму и поворот">Сбросить вид</button>
         <button class="btn ghost small" id="fullscreen" type="button">⛶ На весь экран</button>
         <button class="btn ghost small" id="cambtn" type="button">📷 Камера</button>
+        <button class="btn ghost small" id="recoverbtn" type="button"
+                title="Восстановить повреждённый или точечный DataMatrix">🩹 Восстановить код</button>
         <label class="field">Канал
           <select id="channel">
             <option value="color">Цвет</option>
@@ -294,6 +296,56 @@
         <button class="btn" type="button" id="calibapply">Применить</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="recoverdialog" class="dialog recoverdialog">
+    <h3>Восстановление повреждённого DataMatrix</h3>
+    <p class="hint">Точечный или частично утраченный код собирается по сетке
+      модулей и восстанавливается коррекцией ECC 200. Клик по ячейке меняет
+      её состояние: <b>тёмная → светлая → неизвестная</b>.</p>
+    <div class="recoverlayout">
+      <div class="recoverleft">
+        <div id="recoverstatus" class="recstatus muted" aria-live="polite">Загрузка...</div>
+        <div class="recovercontrols">
+          <label class="field">Размер матрицы
+            <select id="recoversize">
+              <option value="">Авто</option>
+              <option value="10">10×10</option>
+              <option value="12">12×12</option>
+              <option value="14">14×14</option>
+              <option value="16">16×16</option>
+              <option value="18">18×18</option>
+              <option value="20">20×20</option>
+              <option value="22">22×22</option>
+              <option value="24">24×24</option>
+              <option value="26">26×26</option>
+            </select>
+          </label>
+          <button class="btn small" id="recovercheck" type="button">Проверить код</button>
+          <button class="btn small ghost" id="recoverreset" type="button">Сбросить</button>
+          <button class="btn small ghost" id="recoverrerun" type="button">Найти заново</button>
+        </div>
+        <div id="recoverresult" class="recoverresult" hidden>
+          <div class="minih">Восстановленный код</div>
+          <div id="recoverhri" class="contentdisplay"></div>
+          <div class="datacopy">
+            <button class="btn small" id="recovercopyraw" type="button">Скопировать код</button>
+            <button class="btn small ghost" id="recovercopyhri" type="button">Скопировать HRI</button>
+          </div>
+        </div>
+        <div id="recoverlegend" class="recoverlegend">
+          <span><i class="lg dark"></i>тёмный</span>
+          <span><i class="lg light"></i>светлый</span>
+          <span><i class="lg unknown">?</i>неизвестно</span>
+        </div>
+      </div>
+      <div class="recovermatrixwrap">
+        <div id="recovermatrix" class="recgrid"></div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn ghost" type="button" id="recoverclose">Закрыть</button>
+    </div>
   </dialog>
 
   <script src="app.js"></script>

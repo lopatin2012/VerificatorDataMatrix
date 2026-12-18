@@ -1166,6 +1166,12 @@ function analyze(file, options = {}) {
   if (nameEl) nameEl.textContent = fileName;
   const um = ($("umpp").value || "").trim();
   if (um) fd.append("um_per_px", um.replace(",", "."));
+  if (state.lastFile !== file) {
+    recoverState.cells = null;
+    recoverState.original = null;
+    recoverState.result = null;
+    recoverState.file = null;
+  }
   state.lastFile = file;
   state.lastUm = um;
   if (!options.replaceId) {
@@ -1597,6 +1603,195 @@ function wireControls() {
   });
 }
 
+// ---------------------------------------------------- damaged code recovery
+
+const recoverState = {
+  size: 20,
+  cells: null,
+  original: null,
+  result: null,
+  file: null,
+  busy: false,
+};
+
+function setRecoverStatus(text, cls) {
+  const el = $("recoverstatus");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "recstatus" + (cls ? " " + cls : "");
+}
+
+function renderRecoverGrid() {
+  const wrap = $("recovermatrix");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const cells = recoverState.cells;
+  const n = cells ? cells.length : recoverState.size || 20;
+  wrap.style.setProperty("--cols", String(n));
+  if (!cells) return;
+  const cellsRef = cells;
+  cellsRef.forEach((row, r) => row.forEach((v, c) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "reccell " + (v === 1 ? "dark" : (v === 2 ? "unknown" : "light"));
+    btn.textContent = v === 2 ? "?" : "";
+    btn.title = "Строка " + (r + 1) + ", столбец " + (c + 1);
+    btn.addEventListener("click", () => {
+      if (recoverState.busy) return;
+      const cur = recoverState.cells[r][c];
+      const next = cur === 1 ? 0 : (cur === 0 ? 2 : 1);
+      recoverState.cells[r][c] = next;
+      recoverState.result = null;
+      const resEl = $("recoverresult");
+      if (resEl) resEl.hidden = true;
+      renderRecoverGrid();
+    });
+    wrap.appendChild(btn);
+  }));
+}
+
+function showRecoverResult(res) {
+  const box = $("recoverresult");
+  const hri = $("recoverhri");
+  if (!box || !hri) return;
+  if (!res || !res.ok) {
+    box.hidden = true;
+    hri.textContent = "";
+    return;
+  }
+  box.hidden = false;
+  hri.textContent = displayWithGS(res.content || res.content_raw || "");
+}
+
+function applyRecoverResponse(data, edited) {
+  if (data && data.size && Array.isArray(data.cells)) {
+    recoverState.size = data.size;
+    recoverState.cells = data.cells.map(row => row.slice());
+    if (!edited) {
+      recoverState.original = data.cells.map(row => row.slice());
+    }
+    renderRecoverGrid();
+  }
+  if (data && data.ok) {
+    recoverState.result = data;
+    const nErr = data.errors_corrected || 0;
+    let msg = "Код сошёлся. Исправлено ошибок ECC 200: " + nErr;
+    if (data.gs1_status === "warn" && data.gs1_warnings && data.gs1_warnings.length) {
+      msg += " · GS1 предупреждений: " + data.gs1_warnings.length;
+    }
+    setRecoverStatus(msg, "ok");
+    showRecoverResult(data);
+  } else {
+    recoverState.result = null;
+    let msg = (data && data.error) || "Код не сходится";
+    if (data && data.unknown != null && !/Неизвестных/.test(msg)) {
+      msg += ". Неизвестных ячеек: " + data.unknown;
+    }
+    setRecoverStatus(msg, "err");
+    showRecoverResult(null);
+  }
+}
+
+async function runRecoverAuto() {
+  if (!state.lastFile) {
+    setRecoverStatus("Сначала загрузите изображение", "err");
+    return;
+  }
+  if (recoverState.busy) return;
+  recoverState.busy = true;
+  recoverState.file = state.lastFile;
+  setRecoverStatus("Поиск точечного кода и восстановление сетки...");
+  showRecoverResult(null);
+  const fd = new FormData();
+  fd.append("image", state.lastFile, state.lastFile.name || state.lastFileName || "image.jpg");
+  const sizeSel = $("recoversize");
+  if (sizeSel && sizeSel.value) fd.append("size", sizeSel.value);
+  try {
+    const resp = await fetch("api/recover", { method: "POST", body: fd });
+    const data = await resp.json();
+    applyRecoverResponse(data, false);
+  } catch (err) {
+    setRecoverStatus("Ошибка сети: " + err, "err");
+  } finally {
+    recoverState.busy = false;
+  }
+}
+
+async function checkRecoverGrid() {
+  if (!recoverState.cells) {
+    setRecoverStatus("Сетка ещё не получена", "err");
+    return;
+  }
+  if (recoverState.busy) return;
+  recoverState.busy = true;
+  setRecoverStatus("Проверка ECC 200...");
+  try {
+    const resp = await fetch("api/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ size: recoverState.size, cells: recoverState.cells }),
+    });
+    const data = await resp.json();
+    applyRecoverResponse(data, true);
+  } catch (err) {
+    setRecoverStatus("Ошибка сети: " + err, "err");
+  } finally {
+    recoverState.busy = false;
+  }
+}
+
+function openRecoverDialog() {
+  const dlg = $("recoverdialog");
+  if (!dlg) return;
+  if (!state.lastFile) {
+    $("validation").textContent = "Сначала загрузите изображение";
+    $("validation").style.color = "#c62828";
+    return;
+  }
+  if (!dlg.open) dlg.showModal();
+  if (!recoverState.cells || recoverState.file !== state.lastFile) {
+    runRecoverAuto();
+  } else {
+    renderRecoverGrid();
+  }
+}
+
+function wireRecover() {
+  const btn = $("recoverbtn");
+  const dlg = $("recoverdialog");
+  if (!btn || !dlg) return;
+  btn.addEventListener("click", openRecoverDialog);
+  const close = $("recoverclose");
+  if (close) close.addEventListener("click", () => dlg.close());
+  const check = $("recovercheck");
+  if (check) check.addEventListener("click", checkRecoverGrid);
+  const rerun = $("recoverrerun");
+  if (rerun) rerun.addEventListener("click", runRecoverAuto);
+  const reset = $("recoverreset");
+  if (reset) reset.addEventListener("click", () => {
+    if (!recoverState.original) return;
+    recoverState.cells = recoverState.original.map(row => row.slice());
+    recoverState.result = null;
+    showRecoverResult(null);
+    setRecoverStatus("Изменения сброшены. Нажмите «Проверить код».");
+    renderRecoverGrid();
+  });
+  const copyRaw = $("recovercopyraw");
+  if (copyRaw) copyRaw.addEventListener("click", (e) => {
+    const r = recoverState.result;
+    if (r && r.content_raw) copyText(r.content_raw).then(ok => flashCopy(e.target, ok));
+  });
+  const copyHri = $("recovercopyhri");
+  if (copyHri) copyHri.addEventListener("click", (e) => {
+    const r = recoverState.result;
+    if (r && r.content) copyText(r.content).then(ok => flashCopy(e.target, ok));
+  });
+  const sizeSel = $("recoversize");
+  if (sizeSel) sizeSel.addEventListener("change", () => {
+    if (recoverState.file === state.lastFile) runRecoverAuto();
+  });
+}
+
 function wireHistoryExports() {
   const csv = $("csvbtn");
   if (csv) csv.addEventListener("click", historyCsv);
@@ -1621,6 +1816,7 @@ wireCrpt();
 wireTabs();
 wireSceneNavigation();
 wireControls();
+wireRecover();
 wireHistoryExports();
 initEmptyState();
 loadHistory();

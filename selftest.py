@@ -8,6 +8,7 @@ import zxingcpp
 
 import crpt
 from core.grade import _grade_contrast
+from core.recover import decode_grid
 from gs1 import is_gs1, parse, validate
 from verifier import (_parse_growth, analyze, calibration_note, hri_content,
                       to_dict)
@@ -289,6 +290,24 @@ def _run_checks():
     check("crpt: not-found response stays non-fatal",
           not cz_missing["found"] and cz_missing["status_text"]
           == "Не найден", str(cz_missing["warning_text"]))
+
+    # --- damaged / dotted DataMatrix recovery (ECC200) ---
+    payload20 = "A" * 26
+    rec_grid = (_module_map(payload20) < 128).astype(int)
+    broken = rec_grid.copy()
+    broken[2, 2] ^= 1
+    broken[3, 4] ^= 1
+    rec_res = decode_grid(broken.tolist())
+    check("recover: ECC200 corrects module errors",
+          rec_res.get("ok") and rec_res.get("content") == payload20
+          and rec_res.get("errors_corrected") == 2,
+          str({k: rec_res.get(k) for k in ("ok", "error", "errors_corrected")}))
+    cells = broken.tolist()
+    cells[1][1] = 2
+    rec_unk = decode_grid(cells)
+    check("recover: unknown modules are resolved",
+          rec_unk.get("ok") and rec_unk.get("content") == payload20,
+          str({k: rec_unk.get(k) for k in ("ok", "error", "unknown")}))
 
     return checks
 
