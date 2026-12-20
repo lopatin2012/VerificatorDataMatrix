@@ -56,6 +56,12 @@ def print_report(res, path, index=None, total=None):
     hri = hri_content(res)
     if hri:
         print("HRI:", hri)
+    uip = getattr(res, "uip", None)
+    if uip:
+        print("УИП:", f"GTIN {uip['gtin']} | дата {uip['date_text']} | "
+                      f"партия {uip.get('batch') or '—'}")
+        for w in uip.get("warnings", []):
+            print("  [WARN]", w)
     print("Штрих-код:", res.symbology, f"({res.symbol.rows}x{res.symbol.cols})")
     print(f"X-размерность: {res.x_dim_um:.0f} мкм | Y: {res.y_dim_um:.0f} мкм | "
           f"Апертура: {res.aperture_um} мкм")

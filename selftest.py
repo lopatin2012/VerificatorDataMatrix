@@ -10,6 +10,7 @@ import crpt
 from core.grade import _grade_contrast
 from core.recover import decode_grid
 from gs1 import is_gs1, parse, validate
+from uip import parse_uip
 from verifier import (_parse_growth, analyze, calibration_note, hri_content,
                       to_dict)
 
@@ -115,6 +116,30 @@ def _run_checks():
                  parse(b"0100012345600012\x1d21SER"))
           and not is_gs1(b"HELLO-DM", parse(b"HELLO-DM")))
 
+    # --- batch accounting (УИП): GTIN(14) + YYMMDD(6) + batch ---
+    uip_text = "04601751029980260724143620000000"
+    uip = parse_uip(uip_text)
+    check("uip: GTIN, date and batch are parsed",
+          uip is not None and uip["gtin"] == "04601751029980"
+          and uip["date_text"] == "24.07.2026"
+          and uip["batch"] == "143620000000", str(uip))
+    check("uip: valid GTIN check digit has no warnings",
+          bool(uip) and uip["warnings"] == [], str(uip))
+    check("uip: 20-character code has an empty batch",
+          (parse_uip("04601751029980260724") or {}).get("batch") == "")
+    check("uip: impossible date is rejected",
+          parse_uip("04601751029980261332") is None)
+    check("uip: letters are not a UIP",
+          parse_uip("0104605622007626215Gf>n9p") is None)
+    check("uip: longer than 32 characters is rejected",
+          parse_uip(uip_text + "0") is None)
+    wrong = parse_uip("04601751029981260724143620000000")
+    check("uip: bad GTIN check digit is reported",
+          bool(wrong) and bool(wrong["warnings"]), str(wrong))
+    natura = parse_uip("046017510248312609290000-2635798")
+    check("uip: hyphenated batch (Natura) is kept",
+          bool(natura) and natura["batch"] == "0000-2635798", str(natura))
+
     # --- end-to-end decode: solid + dotted + inverted synthetic symbols ---
     mod = _module_map("HELLO-DM")
     cases = (
@@ -127,6 +152,17 @@ def _run_checks():
         check(f"decode {tag}", res.content == "HELLO-DM",
               f"content={res.content!r} validation={res.validation} "
               f"error={res.error}")
+
+    # A party-accounting code is a plain 20..32 digit string, not AI GS1;
+    # the parser must survive the full decode pipeline unchanged.
+    uip_img = _render_solid(_module_map(uip_text), cell=8, quiet=2)
+    uip_res = analyze(uip_img)
+    check("uip: decoded code exposes the breakdown",
+          uip_res.uip is not None
+          and uip_res.uip["batch"] == "143620000000",
+          f"content={uip_res.content!r} uip={uip_res.uip}")
+    check("uip: party code is not misreported as GS1",
+          uip_res.symbology == "DataMatrix", uip_res.symbology)
 
     # --- geometry and grading regressions ---
     # 10 px modules at 10 um/px must report a 100 um X-dimension, not the

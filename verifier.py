@@ -4,6 +4,7 @@ import numpy as np
 
 from core import decode, detect, grade
 from gs1 import is_gs1, parse, validate
+from uip import parse_uip
 
 # Standard reference apertures in microns (ISO 15415 selection).
 STANDARD_APERTURES = [160, 200, 250, 318, 400, 500, 630]
@@ -81,6 +82,7 @@ class Result:
         self.elements = []
         self.gs1_warnings = []
         self.gs1_status = "none"       # ok | warn | none
+        self.uip = None                # batch-accounting breakdown or None
         self.read_ok = False
         self.quality_ok = False
         self.quality_status = "unknown"  # good | bad | unknown
@@ -160,6 +162,7 @@ def _analyze_one(img, dec, um_per_px, calibration_default):
     if dec.ok:
         res.content = dec.text
         res.content_raw = dec.bytes.decode("latin-1") if dec.bytes else None
+        res.uip = parse_uip(res.content_raw or res.content)
         raw = dec.bytes if dec.bytes else (dec.text or "")
         elements = parse(raw)
         symid = getattr(dec, "symbology_id", "") or ""
@@ -317,6 +320,7 @@ def to_dict(res):
             for el in res.elements
         ],
         "gs1_warnings": res.gs1_warnings,
+        "uip": res.uip,
         "regions": [
             {"label": r["label"], "severity": r["severity"],
              "poly": r["poly"].ravel().tolist()}

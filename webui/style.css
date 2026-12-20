@@ -533,6 +533,64 @@ main {
   color: var(--ink);
   margin-bottom: 8px;
 }
+/* Batch-accounting (УИП) breakdown. Hues follow the party-management
+   project: GTIN blue, date yellow, party pink. */
+.uipinfo {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card-2);
+}
+.uiphead {
+  display: flex; align-items: center; gap: 8px;
+  flex-wrap: wrap; margin-bottom: 6px;
+}
+.uipbadge {
+  font-size: 10px; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase;
+  color: #fff; background: #546e7a;
+  border-radius: 999px; padding: 1px 7px;
+}
+.uiplegend { font-size: 10px; color: var(--muted); }
+.uipblocks { display: flex; flex-wrap: wrap; gap: 6px; }
+.uipblock {
+  flex: 1 1 0; min-width: 96px;
+  border: 1px solid var(--uip);
+  background: var(--uip-bg);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.uipblock .uipval {
+  display: block;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  color: var(--uip-ink);
+  word-break: break-all;
+}
+.uipblock .uiplabel {
+  display: block; margin-top: 2px;
+  font-size: 9px; letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--uip-ink); opacity: .8;
+}
+.uipseg {
+  background: var(--uip-bg);
+  color: var(--uip-ink);
+  border-bottom: 2px solid var(--uip);
+  border-radius: 3px 3px 0 0;
+  padding: 0 1px;
+}
+.uip-gtin { --uip: #6495ED; --uip-bg: #e9f0ff; --uip-ink: #3558a8; }
+.uip-date { --uip: #FABB1C; --uip-bg: #fff6dc; --uip-ink: #8a6400; }
+.uip-party { --uip: #E06C9F; --uip-bg: #ffe9f1; --uip-ink: #a63e6a; }
+.uipmeta {
+  display: flex; flex-direction: column; gap: 2px;
+  margin-top: 7px; font-size: 11px; color: var(--ink-2);
+}
+.uipmeta b { font-weight: 600; }
+.uipwarn { color: #c62828; }
+.uipempty { font-size: 11px; color: var(--muted); }
 .gswarn { margin-bottom: 8px; }
 .gswarnitem {
   font-size: 12px;

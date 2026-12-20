@@ -157,6 +157,18 @@ def build_pdf(res, frame_bgr, path, crpt_info=None):
     story.append(info_table)
     story.append(Spacer(1, 4 * mm))
 
+    uip = getattr(res, "uip", None)
+    if uip:
+        uip_style = ParagraphStyle("uip", fontName=F, fontSize=9, leading=12)
+        story.append(Paragraph(_clean_para(
+            f"Партионный учёт (УИП): GTIN {uip['gtin']} · "
+            f"дата {uip['date_text']} · партия {uip.get('batch') or '—'}"),
+            uip_style))
+        for warning in uip.get("warnings", []):
+            story.append(Paragraph(_clean_para("Внимание: " + warning),
+                                   uip_style))
+        story.append(Spacer(1, 3 * mm))
+
     # Reading and print-quality verdicts are separate: a decoded symbol can
     # still fail the quality check.
     read_ok = res.validation == "OK"

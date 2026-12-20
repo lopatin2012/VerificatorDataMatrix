@@ -100,7 +100,8 @@ in git, so still verify decode/geometry changes manually against
   `validation`/`read_ok` (decode), `gs1_status` (`ok|warn|none`),
   `quality_ok`/`quality_status` (`good|bad|unknown`), while `good` is the
   combined verdict. `to_dict()` carries all of them plus `um_per_px`,
-  `calibration_default/note/warning`, `module_px_x/y` and per-param
+  `calibration_default/note/warning`, `module_px_x/y`, the party-accounting
+  `uip` dict and per-param
   `display`/`scale`; `content_hri`, per-element `ai`/`label`/`display_value`,
   and `symbology` are here too. `hri_content()`, `score_of`, `is_good`,
   `plain_content`, and `problem_regions` live here too. GS1 vs plain is decided
@@ -175,6 +176,13 @@ in git, so still verify decode/geometry changes manually against
   starting with a valid GTIN is the ambiguous case. `Element.display_value()`
   renders `ДД.ММ.ГГГГ` (DD=00 -> last day), `display_label()` avoids
   "AI 17 [AI 17]", and `format_gs1_date()` is shared with the expiry check.
+- `uip.py` — party-accounting (УИП) parser. A УИП is a plain 20–32 digit
+  string `GTIN(14) + YYMMDD(6) + batch(≤12)`, so it is **not** AI-formatted
+  GS1 (usually `is_gs1` returns False and it stays a plain DataMatrix).
+  `parse_uip()` needs digits in the first 20 positions and a real YYMMDD;
+  a wrong GTIN mod-10 is a warning, not a rejection; the Natura batch keeps
+  its hyphen (`0000-2635798`). `Result.uip` is serialized by `to_dict` and
+  shown by the CLI, PDF and web report.
 - `crpt.py` — opt-in Chestny Znak mobile API lookup (`lookup`/`parse_response`),
   no deps beyond `urllib`, 10 s timeout, normalized Russian statuses/warnings
   and dates. Used by the Web «Товар» tab, `/api/crpt` and CLI `--crpt`; see the
@@ -223,7 +231,12 @@ in git, so still verify decode/geometry changes manually against
   CSV/TXT are built in JS, history PDF posts those rows to `/api/history.pdf`.
   `state.lastFile`/`lastFileName` keep the current Blob so `/api/pdf` and
   re-analysis (including calibration changes, which just call `analyze` again
-  with `replaceId`) work without server state. On wide screens the page is
+  with `replaceId`) work without server state. The `uiptoggle` checkbox
+  («Партионный учёт», persisted as `dm_uip_mode`) renders `data.uip` in
+  `#uipinfo`: three coloured blocks and coloured spans in `#contentdisplay`
+  (GTIN `#6495ED`, date `#FABB1C`, party `#E06C9F`, the hues of the
+  party-management project); with the toggle on and no match it shows a
+  format hint instead. On wide screens the page is
   `100vh` with no body scroll; the health/diag cards scroll internally. At
   <=1300px it becomes a single scrolling column on purpose; the dialog uses
   `result.module_px_x`. The «🩹 Восстановить код» button opens
@@ -234,13 +247,14 @@ in git, so still verify decode/geometry changes manually against
 - `report.py` — `build_pdf` is used by the web service; it prints calibration
   (red warning + disclaimer), separates «Чтение: OK» from the quality verdict,
   adds the `Шкала 4/3/2/1` column, shows `res.symbology`, renders the GS1 table
-  as AI/element/display value/description, optionally adds a «Сведения о товаре
+  as AI/element/display value/description, adds a «Партионный учёт (УИП)»
+  line when `res.uip` exists, optionally adds a «Сведения о товаре
   (Честный знак)» table when `crpt_info` is passed, and `build_history_pdf`
   builds the history export with read/GS1/quality columns.
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.56`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.57`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.

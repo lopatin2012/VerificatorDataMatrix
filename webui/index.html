@@ -89,6 +89,7 @@
           по X-dim
         </button>
         <label class="toggle"><input type="checkbox" id="overlaytoggle" checked> Подсветка</label>
+        <label class="toggle" title="Разбор кодов партионного учёта: GTIN + дата + партия"><input type="checkbox" id="uiptoggle"> Партионный учёт</label>
       </div>
     </section>
 
@@ -138,6 +139,14 @@
               <button class="btn small ghost" id="copyhri" type="button" disabled>Скопировать HRI</button>
             </div>
             <div class="contentdisplay" id="contentdisplay">—</div>
+            <div id="uipinfo" class="uipinfo" hidden>
+              <div class="uiphead">
+                <span class="uipbadge">УИП</span>
+                <span class="uiplegend">GTIN(14) + дата ГГММДД(6) + партия(12)</span>
+              </div>
+              <div id="uipblocks" class="uipblocks"></div>
+              <div id="uipmeta" class="uipmeta"></div>
+            </div>
             <div id="datahint" class="hint">Загрузите изображение, чтобы увидеть
               содержимое и AI.</div>
             <div id="gswarn" class="gswarn"></div>

@@ -463,7 +463,13 @@ function renderResult(r) {
   const gs1 = r.gs1_status === "ok" ? "OK"
     : (r.gs1_status === "warn"
       ? ((r.gs1_warnings || []).length + " предупр.") : "—");
-  val.textContent = "Чтение: " + (readOk ? "OK" : "ошибка") + " · GS1: " + gs1;
+  if (uipEnabled() && r.uip) {
+    val.textContent = "Чтение: " + (readOk ? "OK" : "ошибка") +
+      " · УИП: " + r.uip.date_text;
+  } else {
+    val.textContent = "Чтение: " + (readOk ? "OK" : "ошибка") +
+      " · GS1: " + gs1;
+  }
   val.style.color = !readOk ? "#c62828"
     : (r.gs1_status === "warn" ? "#f9a825" : "#2e7d32");
 
@@ -587,13 +593,116 @@ function recommend(name) {
   return "Рекомендация: проверить технологический процесс нанесения.";
 }
 
+// ------------------------------------------------------- batch accounting (УИП)
+
+function uipEnabled() {
+  const el = $("uiptoggle");
+  return !!(el && el.checked);
+}
+
+function uipSpan(cls, text) {
+  const span = document.createElement("span");
+  span.className = "uipseg " + cls;
+  span.textContent = text;
+  return span;
+}
+
+function uipBlock(cls, label, value) {
+  const box = document.createElement("div");
+  box.className = "uipblock " + cls;
+  const val = document.createElement("span");
+  val.className = "uipval";
+  val.textContent = value;
+  const cap = document.createElement("span");
+  cap.className = "uiplabel";
+  cap.textContent = label;
+  box.appendChild(val);
+  box.appendChild(cap);
+  return box;
+}
+
+function renderUip(data) {
+  const box = $("uipinfo");
+  const blocks = $("uipblocks");
+  const meta = $("uipmeta");
+  if (!box || !blocks || !meta) return false;
+  blocks.innerHTML = "";
+  meta.innerHTML = "";
+  if (!uipEnabled()) {
+    box.hidden = true;
+    return false;
+  }
+  const uip = data && data.uip;
+  if (!uip) {
+    if (data && data.content) {
+      const note = document.createElement("div");
+      note.className = "uipempty";
+      note.textContent = "Код не похож на партионный: нужно 20–32 символа — " +
+        "GTIN(14) + дата ГГММДД(6) + партия (до 12).";
+      meta.appendChild(note);
+      box.hidden = false;
+    } else {
+      box.hidden = true;
+    }
+    return false;
+  }
+  blocks.appendChild(uipBlock("uip-gtin", "GTIN · 14", uip.gtin));
+  blocks.appendChild(uipBlock("uip-date", "Дата · ГГММДД", uip.date));
+  if (uip.batch) {
+    blocks.appendChild(
+      uipBlock("uip-party", "Партия · " + uip.batch.length, uip.batch));
+  }
+  const produced = document.createElement("div");
+  const producedLabel = document.createElement("b");
+  producedLabel.textContent = "Дата производства: ";
+  produced.appendChild(producedLabel);
+  produced.appendChild(
+    document.createTextNode(uip.date_text || uip.date || ""));
+  meta.appendChild(produced);
+  (uip.warnings || []).forEach((text) => {
+    const line = document.createElement("div");
+    line.className = "uipwarn";
+    line.textContent = "⚠ " + text;
+    meta.appendChild(line);
+  });
+  const display = $("contentdisplay");
+  if (display) {
+    display.textContent = "";
+    display.appendChild(uipSpan("uip-gtin", uip.gtin));
+    display.appendChild(uipSpan("uip-date", uip.date));
+    if (uip.batch) display.appendChild(uipSpan("uip-party", uip.batch));
+  }
+  box.hidden = false;
+  return true;
+}
+
+function wireUipToggle() {
+  const el = $("uiptoggle");
+  if (!el) return;
+  try {
+    el.checked = localStorage.getItem("dm_uip_mode") === "1";
+  } catch (e) { /* storage disabled */ }
+  el.addEventListener("change", () => {
+    try {
+      localStorage.setItem("dm_uip_mode", el.checked ? "1" : "0");
+    } catch (e) { /* storage disabled */ }
+    if (state.result) {
+      renderResult(state.result);
+      renderHistory();
+    } else {
+      renderData({});
+    }
+  });
+}
+
 function renderData(data) {
   const wrap = $("chips");
   wrap.innerHTML = "";
 
-  var contentDisplay = $("contentdisplay");
-  if (contentDisplay) {
-    var plain = data.content_plain || (data.content || "").replace(/[()]/g, "");
+  const contentDisplay = $("contentdisplay");
+  const uipShown = renderUip(data);
+  if (contentDisplay && !uipShown) {
+    const plain = data.content_plain || (data.content || "").replace(/[()]/g, "");
     contentDisplay.textContent = displayWithGS(plain) || "—";
   }
   const dataHint = $("datahint");
@@ -773,6 +882,11 @@ function renderReport(data) {
   lines.push("Символ: " + (data.symbology || "—"));
   lines.push("Содержимое: " + (data.content || "(не декодировано)"));
   if (data.content_hri) lines.push("HRI: " + data.content_hri);
+  if (data.uip) {
+    lines.push("Партионный учёт (УИП): GTIN " + data.uip.gtin +
+      " · дата " + data.uip.date_text +
+      " · партия " + (data.uip.batch || "—"));
+  }
   lines.push("Размер символа: " + data.symbol_size);
   lines.push("X-размерность: " + data.x_dim_um.toFixed(0) + " мкм | Y: " +
              data.y_dim_um.toFixed(0) + " мкм | Апертура: " +
@@ -1822,6 +1936,7 @@ wireTabs();
 wireSceneNavigation();
 wireControls();
 wireRecover();
+wireUipToggle();
 wireHistoryExports();
 initEmptyState();
 loadHistory();
