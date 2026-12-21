@@ -326,6 +326,15 @@ def _run_checks():
     check("crpt: not-found response stays non-fatal",
           not cz_missing["found"] and cz_missing["status_text"]
           == "Не найден", str(cz_missing["warning_text"]))
+    cz_common = crpt.parse_response({
+        "codeFounded": True, "checkResult": True, "status": "ok",
+        "statusV2": "ok", "outerStatus": "INTRODUCED", "warning": "ok",
+        "milkData": {"status": "EMITTED", "productName": "Набор"},
+    })
+    check("crpt: common outerStatus wins over category status",
+          cz_common["status"] == "INTRODUCED"
+          and cz_common["status_text"] == "В обороте",
+          f"{cz_common['status']} / {cz_common['status_text']}")
 
     # --- damaged / dotted DataMatrix recovery (ECC200) ---
     payload20 = "A" * 26

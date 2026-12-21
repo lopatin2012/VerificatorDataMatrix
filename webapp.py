@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import uuid
 
 import cv2
@@ -46,9 +47,12 @@ def _no_cache(resp):
 ANALYZE_LOCK = threading.Lock()
 
 # Opt-in Chestny Znak product cache (keyed by marking code, not user history).
+# Short TTL so a code whose status changed (e.g. introduced into circulation)
+# is re-queried instead of returning a stale status until server restart.
 CRPT_LOCK = threading.Lock()
 CRPT_CACHE = {}
 CRPT_CACHE_MAX = 100
+CRPT_CACHE_TTL = 60.0
 
 
 def _image_data_url(img, quality=85):
@@ -153,20 +157,25 @@ def api_crpt():
     if not code:
         return jsonify({"error": "Нет кода для проверки"}), 400
 
+    now = time.monotonic()
     with CRPT_LOCK:
         cached = CRPT_CACHE.get(code)
-    if cached is not None:
-        return jsonify(cached)
+        if cached is not None and now - cached[0] < CRPT_CACHE_TTL:
+            return jsonify(cached[1])
+        if cached is not None:
+            CRPT_CACHE.pop(code, None)
 
     try:
         info = crpt.lookup(code)
     except crpt.CrptError as exc:
         return jsonify({"error": str(exc)}), 502
     public = {k: v for k, v in info.items() if k != "raw"}
+    now = time.monotonic()
     with CRPT_LOCK:
-        CRPT_CACHE[code] = public
+        CRPT_CACHE[code] = (now, public)
         if len(CRPT_CACHE) > CRPT_CACHE_MAX:
-            CRPT_CACHE.pop(next(iter(CRPT_CACHE)))
+            oldest = min(CRPT_CACHE, key=lambda key: CRPT_CACHE[key][0])
+            CRPT_CACHE.pop(oldest, None)
     return jsonify(public)
 
 

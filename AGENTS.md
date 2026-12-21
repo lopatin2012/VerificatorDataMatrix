@@ -185,8 +185,12 @@ in git, so still verify decode/geometry changes manually against
   shown by the CLI, PDF and web report.
 - `crpt.py` — opt-in Chestny Znak mobile API lookup (`lookup`/`parse_response`),
   no deps beyond `urllib`, 10 s timeout, normalized Russian statuses/warnings
-  and dates. Used by the Web «Товар» tab, `/api/crpt` and CLI `--crpt`; see the
-  dedicated section below for the no-auto-call policy.
+  and dates. Product status prefers the common `outerStatus` over the
+  category's `detail.status` (which can lag, e.g. `EMITTED` after the code is
+  already `INTRODUCED`); `INTRODUCED` is shown as «В обороте». `/api/crpt`
+  caches results in `CRPT_CACHE` for 60 s only. Used by the Web «Товар» tab,
+  `/api/crpt` and CLI `--crpt`; see the dedicated section below for the
+  no-auto-call policy.
 - Copy paths preserve the GS separator `\x1d` (only FS `\x1c`/RS `\x1e` are
   stripped): `plain_content()` feeds `content_raw`/`content_plain`. The web UI
   copies the raw string and only renders `[GS]` on screen. Don't strip `\x1d` —
@@ -199,7 +203,8 @@ in git, so still verify decode/geometry changes manually against
   builds the report), `/api/history.pdf` (POST `{items:[row,...]}` from the
   client, max 500 rows), `/api/crpt` (opt-in product lookup by `code`, 200
   with normalized data, 400/404/502 on error; normalized result cached in
-  `CRPT_CACHE` only), `/api/version`. Removed on purpose: `/api/history*`,
+  `CRPT_CACHE` for 60 s (`CRPT_CACHE_TTL`) only), `/api/version`. Removed on
+  purpose: `/api/history*`,
   `/api/result/<id>`, `/api/reanalyze`.
   `/api/analyze` accepts an optional `um_per_px` form field (comma or dot,
   must be > 0; invalid values return 400) and stores calibration fields in the
@@ -254,7 +259,7 @@ in git, so still verify decode/geometry changes manually against
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.60`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.61`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.

@@ -25,7 +25,7 @@ _CLIENT = "iOS 17.2; AppVersion: 4.47.0; Device: iPhone 14 Pro;"
 STATUS_TEXT = {
     "EMITTED": "Эмитирован",
     "APPLIED": "Нанесён",
-    "INTRODUCED": "Введён в оборот",
+    "INTRODUCED": "В обороте",
     "RETIRED": "Выведен из оборота",
     "WRITTEN_OFF": "Списан",
     "DISAGGREGATION": "Расформирован",
@@ -212,7 +212,10 @@ def parse_response(raw, code=None):
             elif name in wanted and name not in attrs:
                 attrs[name] = value
 
-    product_status = _pick(detail.get("status"), raw.get("outerStatus"),
+    # ``outerStatus`` is the common code status across product groups; the
+    # category detail may lag behind it (e.g. still EMITTED after the code was
+    # introduced into circulation).
+    product_status = _pick(raw.get("outerStatus"), detail.get("status"),
                            raw.get("statusV2"), raw.get("status"))
     check_status = _pick(raw.get("status"), raw.get("statusV2"))
     warning = _pick(raw.get("warning"))
