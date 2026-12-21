@@ -269,7 +269,13 @@ the tag must match `version.py`. Docker builds the web service only.
 `deploy/docker-compose.yml` runs it as project `datamatrix` on the external
 Caddy network (`deploy_default`, override with `WEB_NETWORK`); Caddy proxies
 to `datamatrix:8501`. The Dockerfile installs `fonts-dejavu-core` so Cyrillic
-PDF reports work on Linux (Windows fonts are tried first).
+PDF reports work on Linux (Windows fonts are tried first). Compose bind-mounts
+the repo as `..:/app:ro` so `git pull` + `docker compose restart` picks up
+code; `restart` never adds the mount to a pre-existing container, so recreate
+once with `docker compose up -d --force-recreate` after pulling the mount
+change (or if the stack lives in Portainer with an old definition). Verify
+with `docker inspect` mounts or `docker compose exec datamatrix cat
+/app/version.py`.
 
 ## Known gaps
 

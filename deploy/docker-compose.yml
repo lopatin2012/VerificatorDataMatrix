@@ -10,6 +10,12 @@
 # Rebuild (`docker compose up -d --build`) only when requirements.txt or the
 # Dockerfile changes.
 #
+# IMPORTANT: `docker compose restart` neither re-reads this file nor adds new
+# volumes to an existing container. A container created before the bind mount
+# below was added keeps its old image content until it is recreated ONCE:
+#   docker compose up -d --force-recreate
+# After that, `git pull` + `docker compose restart` works for every update.
+#
 # Set WEB_NETWORK if the Caddy project uses another network.
 name: datamatrix
 

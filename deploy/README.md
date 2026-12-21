@@ -30,11 +30,42 @@ git pull
 docker compose restart
 ```
 
-Пересборка нужна только если изменились `requirements.txt` или `Dockerfile`:
+### Если после `restart` версия осталась старой
+
+`docker compose restart` **не перечитывает** `docker-compose.yml` и не
+добавляет новые тома в уже существующий контейнер. Контейнер, созданный до
+появления монтирования `..:/app:ro` (или созданный не из этого compose-файла,
+например в Portainer со старой копией стека), продолжает работать с кодом из
+образа, поэтому и нужно пересоздание.
+
+Один раз пересоздайте контейнер из актуального compose-файла:
+
+```bash
+cd /opt/datamatrix/deploy
+git pull
+docker compose up -d --force-recreate
+```
+
+Проверить, что в контейнере действительно смонтирован репозиторий (версия
+должна совпадать с `version.py` в репозитории):
+
+```bash
+docker compose exec datamatrix cat /app/version.py
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Source}} -> {{.Destination}}{{"\n"}}{{end}}' \
+  "$(docker compose ps -q datamatrix)"
+```
+
+Если в выводе `docker inspect` есть `bind ... -> /app`, то последующие
+обновления применяются обычной парой `git pull` + `docker compose restart`.
+Если монтирования нет — контейнер всё ещё старый (или стек в Portainer не
+обновлён); нужно пересоздать его из этого `docker-compose.yml`.
+
+Пересборка (`--build`) нужна только если изменились `requirements.txt` или
+`Dockerfile`:
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose up -d --build --force-recreate
 ```
 
 ## Caddy
