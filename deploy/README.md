@@ -13,11 +13,30 @@ docker compose up -d --build
 ```
 
 Контейнер `datamatrix` слушает `8501` и подключён к внешней сети
-`deploy_default`. Если сеть называется иначе:
+`deploy_default`. Если сеть называется иначе (ошибка
+`network deploy_default declared as external, but could not be found`),
+узнайте имя сети контейнера Caddy и задайте его через `WEB_NETWORK`:
 
 ```bash
-WEB_NETWORK=my_caddy_network docker compose up -d --build
+docker inspect $(docker ps -qf name=caddy) \
+  --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
 ```
+
+Например, если вывелось `caddy_default`:
+
+```bash
+WEB_NETWORK=caddy_default docker compose up -d --build
+```
+
+Чтобы не указывать переменную каждый раз, сохраните её в `deploy/.env`
+(файл не коммитится):
+
+```bash
+echo 'WEB_NETWORK=caddy_default' > .env
+docker compose up -d
+```
+
+Найти нужную сеть вручную можно также через `docker network ls`.
 
 ## Обновление кода
 
