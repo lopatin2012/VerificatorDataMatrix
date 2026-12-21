@@ -1,7 +1,8 @@
 # Deployment for the DataMatrix web service.
 #
-# The container joins the network of the existing Caddy instance (default:
-# deploy_default) and is reachable from Caddy as `datamatrix:8501`.
+# Matches the existing server container `dm-verification`
+# (image `datamatrix-verification:latest`, published port 8501:8501 on the
+# default bridge network), so Caddy can keep proxying to the host port 8501.
 #
 #   docker compose up -d --build
 #
@@ -13,29 +14,29 @@
 # IMPORTANT: `docker compose restart` neither re-reads this file nor adds new
 # volumes to an existing container. A container created before the bind mount
 # below was added keeps its old image content until it is recreated ONCE:
-#   docker compose up -d --force-recreate
+#   docker rm -f dm-verification
+#   docker compose up -d --build
 # After that, `git pull` + `docker compose restart` works for every update.
-#
-# Set WEB_NETWORK if the Caddy project uses another network.
 name: datamatrix
 
 services:
   datamatrix:
     build:
       context: ..
-    image: datamatrix-verifier:latest
+    image: datamatrix-verification:latest
+    container_name: dm-verification
     restart: unless-stopped
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ..:/app:ro
+    ports:
+      - "8501:8501"
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
-    expose:
-      - "8501"
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/api/version', timeout=3)"]
@@ -43,10 +44,3 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
-    networks:
-      - web
-
-networks:
-  web:
-    external: true
-    name: ${WEB_NETWORK:-deploy_default}

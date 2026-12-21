@@ -2,8 +2,10 @@
 
 Серверный запуск DataMatrix Verifier в Docker за существующим Caddy.
 
-Предполагается, что на сервере уже работает Caddy в отдельном compose-проекте
-(например, `deploy_default`) и его адрес задан в `SITE_ADDRESS`.
+Compose создаёт контейнер `dm-verification` из образа
+`datamatrix-verification:latest` и публикует порт `8501:8501` на хосте
+(сеть `bridge`) — так же, как существующий серверный контейнер. Caddy
+проксирует на хост-порт `8501`.
 
 ## Запуск
 
@@ -12,31 +14,14 @@ cd /opt/datamatrix/deploy
 docker compose up -d --build
 ```
 
-Контейнер `datamatrix` слушает `8501` и подключён к внешней сети
-`deploy_default`. Если сеть называется иначе (ошибка
-`network deploy_default declared as external, but could not be found`),
-узнайте имя сети контейнера Caddy и задайте его через `WEB_NETWORK`:
+Если контейнер `dm-verification` уже был создан вручную или в Portainer
+(без монтирования исходников), один раз удалите его и поднимите из этого
+compose-файла:
 
 ```bash
-docker inspect $(docker ps -qf name=caddy) \
-  --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
+docker rm -f dm-verification
+docker compose up -d --build
 ```
-
-Например, если вывелось `caddy_default`:
-
-```bash
-WEB_NETWORK=caddy_default docker compose up -d --build
-```
-
-Чтобы не указывать переменную каждый раз, сохраните её в `deploy/.env`
-(файл не коммитится):
-
-```bash
-echo 'WEB_NETWORK=caddy_default' > .env
-docker compose up -d
-```
-
-Найти нужную сеть вручную можно также через `docker network ls`.
 
 ## Обновление кода
 
@@ -49,29 +34,32 @@ git pull
 docker compose restart
 ```
 
+Если контейнер перезапускается в Portainer, перезапуск (`Restart`) делает то
+же самое, потому что том `..:/app:ro` уже прописан в контейнере.
+
 ### Если после `restart` версия осталась старой
 
 `docker compose restart` **не перечитывает** `docker-compose.yml` и не
 добавляет новые тома в уже существующий контейнер. Контейнер, созданный до
-появления монтирования `..:/app:ro` (или созданный не из этого compose-файла,
-например в Portainer со старой копией стека), продолжает работать с кодом из
-образа, поэтому и нужно пересоздание.
+появления монтирования `..:/app:ro`, продолжает работать с кодом из образа,
+поэтому и нужно пересоздание.
 
 Один раз пересоздайте контейнер из актуального compose-файла:
 
 ```bash
 cd /opt/datamatrix/deploy
 git pull
-docker compose up -d --force-recreate
+docker rm -f dm-verification
+docker compose up -d --build
 ```
 
 Проверить, что в контейнере действительно смонтирован репозиторий (версия
 должна совпадать с `version.py` в репозитории):
 
 ```bash
-docker compose exec datamatrix cat /app/version.py
+docker exec dm-verification cat /app/version.py
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Source}} -> {{.Destination}}{{"\n"}}{{end}}' \
-  "$(docker compose ps -q datamatrix)"
+  dm-verification
 ```
 
 Если в выводе `docker inspect` есть `bind ... -> /app`, то последующие
@@ -86,18 +74,6 @@ docker inspect -f '{{range .Mounts}}{{.Type}} {{.Source}} -> {{.Destination}}{{"
 git pull
 docker compose up -d --build --force-recreate
 ```
-
-## Caddy
-
-Замените конфиг Caddy на `deploy/Caddyfile` (сначала сделайте резервную копию)
-и перезагрузите Caddy:
-
-```bash
-docker exec deploy-caddy-1 caddy reload --config /etc/caddy/Caddyfile
-```
-
-Конфиг проксирует весь сайт на `datamatrix:8501`; старый статический лендинг и
-`/api/*` больше не используются.
 
 ## Проверка
 

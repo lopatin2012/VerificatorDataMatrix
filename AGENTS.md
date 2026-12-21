@@ -254,7 +254,7 @@ in git, so still verify decode/geometry changes manually against
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.59`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.60`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.
@@ -266,16 +266,17 @@ edit, **minor** after a session with >30 user requests, **major** after >300.
 `favicon.ico`, excludes torch/tkinter; `build/` and `dist/` are gitignored.
 Releases are published with `gh release create v<version>` attaching the exe;
 the tag must match `version.py`. Docker builds the web service only.
-`deploy/docker-compose.yml` runs it as project `datamatrix` on the external
-Caddy network (`deploy_default`, override with `WEB_NETWORK`); Caddy proxies
-to `datamatrix:8501`. The Dockerfile installs `fonts-dejavu-core` so Cyrillic
-PDF reports work on Linux (Windows fonts are tried first). Compose bind-mounts
-the repo as `..:/app:ro` so `git pull` + `docker compose restart` picks up
-code; `restart` never adds the mount to a pre-existing container, so recreate
-once with `docker compose up -d --force-recreate` after pulling the mount
-change (or if the stack lives in Portainer with an old definition). Verify
-with `docker inspect` mounts or `docker compose exec datamatrix cat
-/app/version.py`.
+`deploy/docker-compose.yml` runs the server container `dm-verification` from
+image `datamatrix-verification:latest`, publishing `8501:8501` on the default
+bridge network to match the existing deployment (Caddy proxies to host port
+8501). The Dockerfile installs `fonts-dejavu-core` so Cyrillic PDF reports work
+on Linux (Windows fonts are tried first). Compose bind-mounts the repo as
+`..:/app:ro` so `git pull` + `docker compose restart` picks up code;
+`restart` never adds the mount to a pre-existing container created outside
+this compose file (e.g. Portainer/hand-made `dm-verification`), so remove it
+once with `docker rm -f dm-verification` and run `docker compose up -d
+--build`. Verify with `docker inspect` mounts or `docker exec dm-verification
+cat /app/version.py`.
 
 ## Known gaps
 
