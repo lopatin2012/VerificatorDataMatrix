@@ -533,6 +533,22 @@ main {
   color: var(--ink);
   margin-bottom: 8px;
 }
+.fnc1badge {
+  display: inline-block;
+  margin: 0 3px;
+  padding: 0 4px;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0;
+  vertical-align: 1px;
+  background: #fff;
+  color: var(--ink);
+  white-space: nowrap;
+}
 /* Batch-accounting (УИП) breakdown. Hues follow the party-management
    project: GTIN blue, date yellow, party pink. */
 .uipinfo {

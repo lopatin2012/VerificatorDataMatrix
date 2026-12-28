@@ -47,7 +47,7 @@ typecheck, formatter, or codegen config — don't invent one.
 - `samples/`, `training/`, `models/`, `docs/` are `.gitignore`d and absent from
   this checkout (the owner's calibration set grows under `samples/new_codes/`).
   `docs/` holds CRPT API PDFs and must never be committed.
-- `test_image_codes/` (12 real product-pack photos when present locally) is
+- `test_image_codes/` (real product-pack photos when present locally) is
   `.gitignore`d and not in git, so `git add .` cannot stage customer packaging;
   it also stays out of the Docker image. Use it for manual decode checks.
 - `webui/` is served statically: never write generated files there. PDFs go to
@@ -60,10 +60,10 @@ typecheck, formatter, or codegen config — don't invent one.
 ## Testing
 
 `main.py --selftest` (`selftest.py`) is self-contained: GS1 parsing/validation
-(including GS-separated variable fields and dates) plus synthetic solid, dotted,
-and inverted DataMatrix decode, geometry/grading and ECC200 recovery regressions
-(47 checks). It
-asserts that dimensions are reported in source microns, that a rectangular
+(including GS-separated variable fields and dates), UIP party-account parsing,
+CRPT response normalization, plus synthetic solid, dotted, and inverted
+DataMatrix decode, geometry/grading and ECC200 recovery regressions (60 checks).
+It asserts that dimensions are reported in source microns, that a rectangular
 ECC200 symbol (12x26) is not penalised for its aspect ratio, that the default
 calibration is flagged, that report values use a decimal comma, that
 read/GS1/quality statuses and threshold scales are exposed, and that GS1
@@ -78,9 +78,10 @@ in git, so still verify decode/geometry changes manually against
 - `main.py` — argparse entry: web service (default when no `--file/--dir`),
   CLI, selftest. `--um-per-px` accepts a comma and defaults to `None`, which
   means 10 µm/px **marked as approximate** (never silently precise). The CLI
-  prints **all** codes per image and exits 1 if any image decoded nothing;
-  `--json` emits `[{file, results:[to_dict]}]` (or `{file, error}`) for
-  automation; `--crpt` is CLI-only.
+  prints **all** codes per image and exits 1 if any image has no successfully
+  read code; `--json` emits `[{file, results:[to_dict]}]` (or
+  `{file, error, results: []}` on read failure/exception) for automation;
+  `--crpt` requires `--file`/`--dir` (rejected with `--web`).
 - `tools/` — Windows drag-and-drop launchers (not bundled into the exe):
   `quick_check.bat` → console `main.py --file` with `pause`, `quick_web.bat` →
   `tools/quick_web.py` (`--port 8010` default, picks the next free port, opens
@@ -92,7 +93,7 @@ in git, so still verify decode/geometry changes manually against
   `--csv`, `--json`, `--strict`); no network, no app changes.
 - `verifier.analyze_all(img)` is the pipeline entry: decode + grid + grades +
   GS1 for **every** symbol, returning a list of `Result` sorted best-first
-  (decoded/higher grade first); `analyze(img)` returns the first or an error
+  (highest grade first, decoded breaks ties); `analyze(img)` returns the first or an error
   Result. `um_per_px=None` selects `DEFAULT_UM_PER_PX` and sets
   `Result.calibration_default=True`; `calibration_note()`/`calibration_warning()`
   feed every report. `overall_class` is human-readable (`4,0 · 22×22 · 160 мкм`),
@@ -188,13 +189,21 @@ in git, so still verify decode/geometry changes manually against
   and dates. Product status prefers the common `outerStatus` over the
   category's `detail.status` (which can lag, e.g. `EMITTED` after the code is
   already `INTRODUCED`); `INTRODUCED` is shown as «В обороте». `/api/crpt`
-  caches results in `CRPT_CACHE` for 60 s only. Used by the Web «Товар» tab,
+  caches results in `CRPT_CACHE` for 60 s (`CRPT_CACHE_TTL`, max 100 entries,
+  oldest evicted). Used by the Web «Товар» tab,
   `/api/crpt` and CLI `--crpt`; see the dedicated section below for the
   no-auto-call policy.
 - Copy paths preserve the GS separator `\x1d` (only FS `\x1c`/RS `\x1e` are
-  stripped): `plain_content()` feeds `content_raw`/`content_plain`. The web UI
-  copies the raw string and only renders `[GS]` on screen. Don't strip `\x1d` —
-  it is required to re-parse variable-length AIs.
+  stripped): `plain_content()` feeds `content_raw`/`content_plain`. Don't
+  strip `\x1d` — it is required to re-parse variable-length AIs.
+- `core/specials.py` reads the corrected ECC200 data codewords to distinguish
+  an FNC1 function codeword (232) from a literal ASCII GS (codeword 30) in the
+  middle of a symbol: zxing-cpp normalises both to `\x1d` in `Barcode.bytes`.
+  `Result.content_specials = {leading: 'FNC1'|None, separators: ['FNC1'|'GS']}`
+  feeds `to_dict()` so the UI renders the real special character. Use zxing's
+  `Barcode.to_image(scale=1)` grid (`DecodeResult.barcode_grid`), which
+  preserves the original codewords — never re-encode from text/bytes to
+  recover the distinction. Fallback is `sym.grid` + scaled-quad retries.
 - `webapp.py` + `webui/` — Flask/waitress. **The server keeps no history or
   uploaded images** (so no auth is needed): REST is `/api/analyze` (returns
   `{image, results:[...]}`, one `result_id` per code; with no code it still
@@ -203,7 +212,7 @@ in git, so still verify decode/geometry changes manually against
   builds the report), `/api/history.pdf` (POST `{items:[row,...]}` from the
   client, max 500 rows), `/api/crpt` (opt-in product lookup by `code`, 200
   with normalized data, 400/404/502 on error; normalized result cached in
-  `CRPT_CACHE` for 60 s (`CRPT_CACHE_TTL`) only), `/api/version`. Removed on
+  `CRPT_CACHE` for 60 s, max 100 entries), `/api/version`. Removed on
   purpose: `/api/history*`,
   `/api/result/<id>`, `/api/reanalyze`.
   `/api/analyze` accepts an optional `um_per_px` form field (comma or dot,
@@ -259,7 +268,7 @@ in git, so still verify decode/geometry changes manually against
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.61`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.65`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.

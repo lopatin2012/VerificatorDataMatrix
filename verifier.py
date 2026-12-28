@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from core import decode, detect, grade
+from core import decode, detect, grade, specials
 from gs1 import is_gs1, parse, validate
 from uip import parse_uip
 
@@ -82,6 +82,7 @@ class Result:
         self.elements = []
         self.gs1_warnings = []
         self.gs1_status = "none"       # ok | warn | none
+        self.content_specials = None   # leading/separator FNC1 vs GS breakdown
         self.uip = None                # batch-accounting breakdown or None
         self.read_ok = False
         self.quality_ok = False
@@ -162,6 +163,17 @@ def _analyze_one(img, dec, um_per_px, calibration_default):
     if dec.ok:
         res.content = dec.text
         res.content_raw = dec.bytes.decode("latin-1") if dec.bytes else None
+        raw_bytes = dec.bytes if dec.bytes is not None else (dec.text or "")
+        try:
+            bgrid = getattr(dec, "barcode_grid", None)
+            if bgrid is not None:
+                res.content_specials = specials.specials_from_grid(
+                    bgrid, raw_bytes)
+            else:
+                res.content_specials = specials.specials_from_symbol(
+                    gray, dec.quad, sym, raw_bytes)
+        except Exception:
+            res.content_specials = None
         res.uip = parse_uip(res.content_raw or res.content)
         raw = dec.bytes if dec.bytes else (dec.text or "")
         elements = parse(raw)
@@ -284,6 +296,7 @@ def to_dict(res):
         "content_raw": res.content_raw,
         "content_plain": plain_content(res),
         "content_hri": hri_content(res),
+        "content_specials": res.content_specials,
         "symbology": res.symbology,
         "validation": res.validation,
         "read_ok": res.read_ok,

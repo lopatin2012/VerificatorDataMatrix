@@ -23,6 +23,7 @@ class DecodeResult:
         self.gray = None
         self.symbology_id = ""    # AIM identifier, e.g. ]d1 / ]d2 (GS1)
         self.uec = None           # zxing unused-error-correction ratio (0..1)
+        self.barcode_grid = None  # exact module grid rendered by zxing (bool)
 
 
 def _prep(img):
@@ -73,27 +74,37 @@ def _barcode_quad(b):
     return detect._order_quad(pts)
 
 
-def _barcode_size(b):
-    """Exact module count from zxing's own rendering of the decoded symbol.
+def _barcode_grid(b):
+    """Exact module grid from zxing's own rendering of the decoded symbol.
 
     `Barcode.to_image(scale=1)` draws the symbol at 1 px/module on a light
-    quiet zone, so the bounding box of its dark modules is the module grid.
-    Used as a size hint so the rebuilt grid has the correct geometry (a wrong
-    module count can still decode, e.g. a 20x4 grid for a 22x22 symbol).
+    quiet zone (and preserves the actual codewords, including FNC1 vs ASCII
+    GS), so the bounding box of its dark modules is the module grid.
     """
     try:
         a = np.asarray(b.to_image(scale=1))
     except Exception:
         return None
-    dark = a < 128
+    g = a if a.ndim == 2 else a[:, :, 0]
+    dark = g < 128
     if not dark.any():
         return None
     ys, xs = np.where(dark)
-    rows = int(ys.max() - ys.min() + 1)
-    cols = int(xs.max() - xs.min() + 1)
+    grid = dark[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    rows, cols = grid.shape
     if not (8 <= rows <= 150 and 8 <= cols <= 150):
         return None
-    return (rows, cols)
+    return grid
+
+
+def _barcode_size(b):
+    """Exact module count from zxing's own rendering of the decoded symbol.
+
+    Used as a size hint so the rebuilt grid has the correct geometry (a wrong
+    module count can still decode, e.g. a 20x4 grid for a 22x22 symbol).
+    """
+    grid = _barcode_grid(b)
+    return grid.shape if grid is not None else None
 
 
 def _scaled_quad(quad, f):
@@ -218,16 +229,16 @@ def _decode_impl(img, _depth):
     gray, rgb = _prep(img)
     im = Image.fromarray(rgb)
 
-    candidates = []  # (quad, text, bytes, position, size, symbology_id, uec)
+    candidates = []  # (quad, text, bytes, position, size, symbology_id, uec, grid)
 
     def add_candidate(quad, text=None, byt=None, position=None, size=None,
-                      symid="", uec=None):
+                      symid="", uec=None, bgrid=None):
         quad = detect._order_quad(np.asarray(quad, dtype=np.float32).reshape(4, 2))
         for q, *_ in candidates:
             if _quads_close(q, quad):
                 return
         candidates.append((quad, text, byt, position, size, symid or "",
-                           uec))
+                           uec, bgrid))
 
     # Direct decodes on raw color (all of them, not just the first).
     found = zxingcpp.read_barcodes(
@@ -235,12 +246,13 @@ def _decode_impl(img, _depth):
         try_rotate=True, try_invert=True, try_downscale=True)
     for b in found:
         quad = _barcode_quad(b)
+        bgrid = _barcode_grid(b)
         add_candidate(quad, b.text, bytes(b.bytes),
                       [(p.x, p.y) for p in (b.position.top_left, b.position.top_right,
                                             b.position.bottom_right, b.position.bottom_left)],
-                      _barcode_size(b),
+                      bgrid.shape if bgrid is not None else None,
                       getattr(b, "symbology_identifier", ""),
-                      _barcode_uec(b))
+                      _barcode_uec(b), bgrid)
 
     # Some low-contrast symbols only appear after aggressive thresholding.
     for th in (96, 128, 160, 192):
@@ -250,12 +262,13 @@ def _decode_impl(img, _depth):
             try_rotate=True, try_invert=True, try_downscale=True)
         for b in found:
             quad = _barcode_quad(b)
+            bgrid = _barcode_grid(b)
             add_candidate(quad, b.text, bytes(b.bytes),
                           [(p.x, p.y) for p in (b.position.top_left, b.position.top_right,
                                                 b.position.bottom_right, b.position.bottom_left)],
-                          _barcode_size(b),
+                          bgrid.shape if bgrid is not None else None,
                           getattr(b, "symbology_identifier", ""),
-                          _barcode_uec(b))
+                          _barcode_uec(b), bgrid)
 
     # Position-only candidates (include undecoded results) + run-based L locator.
     for q in detect.locate_candidates(gray):
@@ -265,7 +278,7 @@ def _decode_impl(img, _depth):
 
     results = []
     frame_w, frame_h = gray.shape[1], gray.shape[0]
-    for quad, text, byt, position, size, symid, uec in candidates:
+    for quad, text, byt, position, size, symid, uec, bgrid in candidates:
         # Skip obviously-bogus position-only quads before the size search.
         if text is None and not _plausible_quad(quad, frame_w, frame_h):
             continue
@@ -280,6 +293,7 @@ def _decode_impl(img, _depth):
         dec.symbol = sym
         dec.symbology_id = symid
         dec.uec = uec
+        dec.barcode_grid = bgrid
         dec.ok = text is not None
         dec.text = text
         dec.bytes = byt
@@ -554,6 +568,7 @@ def _dotted_scan(gray, region, offset=(0, 0), relaxed=False,
                     dec.ok = True
                     dec.text = hit.text
                     dec.bytes = bytes(hit.bytes)
+                    dec.barcode_grid = _barcode_grid(hit)
                     dec.position = [(float(x), float(y)) for x, y in quad]
                     dec.quad = detect._order_quad(quad)
                     dec.via_grid = True

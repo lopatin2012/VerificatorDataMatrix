@@ -205,9 +205,57 @@ function drawGauge(score, color, grade) {
   g.appendChild(needle);
 }
 
-function displayWithGS(text) {
-  if (!text) return "";
-  return text.replace(/\u001d/g, "[GS]");
+function specialBadge(label, title) {
+  const badge = document.createElement("span");
+  badge.className = "fnc1badge";
+  badge.textContent = label;
+  badge.title = title;
+  return badge;
+}
+
+function fnc1Badge() {
+  return specialBadge(
+    "FNC1",
+    "FNC1 — служебный символ начала GS1-кода (не является частью данных)");
+}
+
+function gsBadge() {
+  return specialBadge(
+    "GS",
+    "GS (\\x1d) — разделитель полей GS1 (ASCII-символ GS)");
+}
+
+function separatorBadge(kind) {
+  return kind === "FNC1" ? fnc1Badge() : gsBadge();
+}
+
+// Render barcode content with special characters as boxed badges.  The
+// breakdown comes from the raw ECC200 codewords: the leading FNC1 marks a GS1
+// symbol, and each middle separator is either an FNC1 codeword (232) or an
+// ASCII GS character (0x1D) — they must not be conflated.  Without the
+// breakdown fall back to the old heuristic (leading FNC1 for GS1, GS separators).
+function renderContentWithSpecials(el, text, isGs1, specials) {
+  if (!el) return;
+  el.textContent = "";
+  const s = String(text == null ? "" : text);
+  if (!s) return;
+  const parts = s.split(/\u001d|<GS>/);
+  if (specials) {
+    if (specials.leading === "FNC1") el.appendChild(fnc1Badge());
+    else if (specials.leading === "GS") el.appendChild(gsBadge());
+  } else if (isGs1) {
+    el.appendChild(fnc1Badge());
+  }
+  const sepKinds = specials && Array.isArray(specials.separators)
+    ? specials.separators : null;
+  parts.forEach((part, i) => {
+    if (i > 0) {
+      const kind = sepKinds && (i - 1) < sepKinds.length
+        ? sepKinds[i - 1] : "GS";
+      el.appendChild(separatorBadge(kind));
+    }
+    if (part) el.appendChild(document.createTextNode(part));
+  });
 }
 
 function drawScene() {
@@ -703,7 +751,15 @@ function renderData(data) {
   const uipShown = renderUip(data);
   if (contentDisplay && !uipShown) {
     const plain = data.content_plain || (data.content || "").replace(/[()]/g, "");
-    contentDisplay.textContent = displayWithGS(plain) || "—";
+    if (!plain) {
+      contentDisplay.textContent = "—";
+    } else {
+      const isGs1 = (data.symbology || "").startsWith("GS1") ||
+        (data.gs1_status && data.gs1_status !== "none") ||
+        (data.elements || []).length > 0;
+      renderContentWithSpecials(contentDisplay, plain, isGs1,
+                               data.content_specials);
+    }
   }
   const dataHint = $("datahint");
   if (dataHint) dataHint.hidden = !!(data && data.content);
@@ -1779,7 +1835,9 @@ function showRecoverResult(res) {
     return;
   }
   box.hidden = false;
-  hri.textContent = displayWithGS(res.content || res.content_raw || "");
+  const recoverIsGs1 = (res.symbology || "").startsWith("GS1") ||
+    (res.gs1_status && res.gs1_status !== "none");
+  renderContentWithSpecials(hri, res.content || res.content_raw || "", recoverIsGs1);
 }
 
 function applyRecoverResponse(data, edited) {

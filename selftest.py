@@ -9,6 +9,7 @@ import zxingcpp
 import crpt
 from core.grade import _grade_contrast
 from core.recover import decode_grid
+from core.specials import specials_from_codewords
 from gs1 import is_gs1, parse, validate
 from uip import parse_uip
 from verifier import (_parse_growth, analyze, calibration_note, hri_content,
@@ -353,6 +354,16 @@ def _run_checks():
     check("recover: unknown modules are resolved",
           rec_unk.get("ok") and rec_unk.get("content") == payload20,
           str({k: rec_unk.get(k) for k in ("ok", "error", "unknown")}))
+
+    # --- FNC1 vs GS special characters from raw codewords ---
+    sp_fnc1 = specials_from_codewords([232, 41, 232, 42], b"(\x1d)")
+    sp_gs = specials_from_codewords([232, 41, 30, 42], b"(\x1d)")
+    check("specials: middle FNC1 codeword is reported as FNC1",
+          sp_fnc1 == {"leading": "FNC1", "separators": ["FNC1"]},
+          str(sp_fnc1))
+    check("specials: ASCII GS separator is reported as GS",
+          sp_gs == {"leading": "FNC1", "separators": ["GS"]},
+          str(sp_gs))
 
     return checks
 
