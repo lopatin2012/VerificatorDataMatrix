@@ -8,7 +8,7 @@ import numpy as np
 import zxingcpp
 from PIL import Image
 
-from . import detect
+from . import detect, recover
 
 
 class DecodeResult:
@@ -139,16 +139,28 @@ def _candidate_sizes(base):
 
 
 def _grid_decodes(sym, expected):
-    """is_pure decode of a rebuilt grid; returns (text, bytes) on a match."""
+    """is_pure decode of a rebuilt grid; returns (text, bytes, hit)."""
     grid_img = detect.grid_to_image(sym)
-    r = zxingcpp.read_barcodes(
+    found = zxingcpp.read_barcodes(
         Image.fromarray(grid_img), formats=zxingcpp.BarcodeFormat.DataMatrix,
         is_pure=True)
-    if r and r[0].valid and r[0].text:
-        text = r[0].text
-        if expected is None or text == expected or text.startswith(expected[:10]):
-            return text, bytes(r[0].bytes)
-    return None, None
+    for hit in found:
+        if not (hit.valid and hit.text):
+            continue
+        text = hit.text
+        if expected is None or text == expected:
+            return text, bytes(hit.bytes), hit
+    return None, None, None
+
+
+def _hit_meta(hit):
+    if hit is None:
+        return {}
+    return {
+        "uec": _barcode_uec(hit),
+        "symbology_id": getattr(hit, "symbology_identifier", "") or "",
+        "barcode_grid": _barcode_grid(hit),
+    }
 
 
 def _symbol_for_quad(gray, quad, expected, size_hint=None):
@@ -156,7 +168,7 @@ def _symbol_for_quad(gray, quad, expected, size_hint=None):
 
     Tries is_pure decoding over candidate sizes (decode success confirms the
     module count). Falls back to the best fixed-pattern fit for heavily
-    damaged symbols. Returns (sym, text, bytes, via_grid).
+    damaged symbols. Returns (sym, text, bytes, via_grid, meta).
     """
     fallback = None
     fallback_sc = -1.0
@@ -168,9 +180,9 @@ def _symbol_for_quad(gray, quad, expected, size_hint=None):
         sc = _pattern_score(sym)
         if sc > fallback_sc:
             fallback, fallback_sc = sym, sc
-        text, byt = _grid_decodes(sym, expected)
+        text, byt, hit = _grid_decodes(sym, expected)
         if text is not None:
-            return sym, text, byt, True
+            return sym, text, byt, True, _hit_meta(hit)
         return None
 
     # A successful zxing decode knows the exact module count; use it so the
@@ -179,6 +191,7 @@ def _symbol_for_quad(gray, quad, expected, size_hint=None):
     if size_hint is not None:
         best = None
         best_sc = -1.0
+        decoded = []
         for f in (1.0, 1.05, 1.03, 1.08, 0.97, 1.1):
             q = quad if f == 1.0 else _scaled_quad(quad, f)
             sym = detect.extract_grid(gray, q, known_size=size_hint)
@@ -187,13 +200,18 @@ def _symbol_for_quad(gray, quad, expected, size_hint=None):
             sc = _pattern_score(sym)
             if sc > best_sc:
                 best, best_sc = sym, sc
-            text, byt = _grid_decodes(sym, expected)
+            text, byt, hit = _grid_decodes(sym, expected)
             if text is not None:
-                return sym, text, byt, True
+                decoded.append((sc, sym, text, byt, hit))
+        if decoded:
+            # Pick the best-aligned grid among scales that decode; first-match
+            # could keep a slightly shifted grid and distort grading.
+            _sc, sym, text, byt, hit = max(decoded, key=lambda t: t[0])
+            return sym, text, byt, True, _hit_meta(hit)
         if best is not None:
             # zxing decoded this symbol, so its module count is authoritative
             # even when our resampled grid does not decode (e.g. glare).
-            return best, None, None, False
+            return best, None, None, False, {}
 
     base = detect.extract_grid(gray, quad)
     base_size = (base.rows, base.cols) if (base is not None
@@ -205,7 +223,7 @@ def _symbol_for_quad(gray, quad, expected, size_hint=None):
             got = consider(detect.extract_grid(gray, quad, known_size=size))
         if got:
             return got
-    return fallback, None, None, False
+    return fallback, None, None, False, {}
 
 
 def _plausible_quad(quad, frame_w, frame_h):
@@ -225,7 +243,20 @@ def _plausible_quad(quad, frame_w, frame_h):
     return True
 
 
-def _decode_impl(img, _depth):
+def _emit(progress, stage, label, detail="", fraction=None, eta=None):
+    if not progress:
+        return
+    try:
+        progress({"stage": stage, "label": label, "detail": detail,
+                  "fraction": fraction, "eta": eta})
+    except Exception:
+        pass
+
+
+def _decode_impl(img, _depth, progress=None):
+    if _depth == 0:
+        _emit(progress, "quick", "Быстрое распознавание DataMatrix (zxing)",
+              "цветной кадр, повороты и инверсия; обычно < 1 с", 0.04, 0.5)
     gray, rgb = _prep(img)
     im = Image.fromarray(rgb)
 
@@ -270,19 +301,25 @@ def _decode_impl(img, _depth):
                           getattr(b, "symbology_identifier", ""),
                           _barcode_uec(b), bgrid)
 
+    if _depth == 0:
+        _emit(progress, "grid", "Уточнение сетки и геометрии",
+              "пороговые проходы и пересборка модулей", 0.18, 0.8)
     # Position-only candidates (include undecoded results) + run-based L locator.
     for q in detect.locate_candidates(gray):
         add_candidate(q)
     for q in detect._locate_by_l(gray):
         add_candidate(q)
 
+    if _depth == 0:
+        _emit(progress, "locate", "Поиск кандидатов и пересборка сетки",
+              f"кандидатов: {len(candidates)}", 0.30, 0.6)
     results = []
     frame_w, frame_h = gray.shape[1], gray.shape[0]
     for quad, text, byt, position, size, symid, uec, bgrid in candidates:
         # Skip obviously-bogus position-only quads before the size search.
         if text is None and not _plausible_quad(quad, frame_w, frame_h):
             continue
-        sym, gtext, gbytes, via_grid = _symbol_for_quad(
+        sym, gtext, gbytes, via_grid, gmeta = _symbol_for_quad(
             gray, quad, expected=text, size_hint=size)
         if sym is None:
             continue
@@ -302,6 +339,13 @@ def _decode_impl(img, _depth):
             dec.ok = True
             dec.text = gtext
             dec.bytes = gbytes
+            if gmeta:
+                if dec.uec is None:
+                    dec.uec = gmeta.get("uec")
+                if not dec.symbology_id:
+                    dec.symbology_id = gmeta.get("symbology_id") or ""
+                if dec.barcode_grid is None:
+                    dec.barcode_grid = gmeta.get("barcode_grid")
         if dec.ok and dec.position is None:
             dec.position = quad.ravel().tolist()
         # Reject false positives from the run-based locator: an undecoded
@@ -329,21 +373,53 @@ def _decode_impl(img, _depth):
     # joins the dots so zxing can find the symbol. If the full frame sees no
     # symbol at all, the code is likely small, so retry on local tiles.
     if not any(r.ok for r in results):
+        if _depth == 0:
+            _emit(progress, "dotted",
+                  "Точечный/инверсный код: морфологическое замыкание",
+                  "крупный код с точками или белый на тёмном; обычно 0,5–2 с",
+                  0.45, 2.0)
         dotted, detected = _dotted_results(gray)
         if dotted:
             results = dotted
         elif not detected:
-            tiled = _dotted_tiles(gray)
+            if _depth == 0:
+                _emit(progress, "tiles",
+                      "Поиск мелкого точечного кода по фрагментам",
+                      "сетка 2×2 с локальным порогом; до 4 фрагментов",
+                      0.60, 4.0)
+            tiled = _dotted_tiles(gray, progress=progress if _depth == 0 else None)
             if tiled:
                 results = tiled
 
     # Last resort: neural-net locator (crop + classic decode).
     if not results and _depth == 0:
+        try:
+            from . import nn_locator
+            nn_ok = nn_locator.available()
+        except Exception:
+            nn_ok = False
+        if nn_ok:
+            _emit(progress, "nn", "Нейросетевой локатор (ResNet18)",
+                  "быстро найти код не удалось; нейросеть ищет область кода "
+                  "(обычно 1–5 с)", 0.78, 4.0)
+        else:
+            reason = ""
+            try:
+                reason = nn_locator.unavailable_reason()
+            except Exception:
+                pass
+            _emit(progress, "nn_skip", "Нейросетевой локатор",
+                  "пропущен: " + (reason or
+                                  "torch не установлен или модель недоступна"),
+                  0.86, 0.1)
         results = _nn_fallback_all(gray)
+    if _depth == 0:
+        _emit(progress, "decode_done", "Декодирование завершено",
+              f"найдено кодов: {len(results)}", 0.88, 0.1)
     return results
 
 
-def decode_all(img, _depth=0):
+def decode_all(img, _depth=0, progress=None):
     """Decode ALL DataMatrix codes in the image.
 
     `img` is a BGR (or RGB) color image. Returns a list of DecodeResult,
@@ -352,12 +428,12 @@ def decode_all(img, _depth=0):
     handled by zxing's try_rotate and by the L-pattern locator, so codes at
     any 90-degree multiple are found in a single pass.
     """
-    return _decode_impl(img, _depth)
+    return _decode_impl(img, _depth, progress=progress)
 
 
-def decode(img, _depth=0):
+def decode(img, _depth=0, progress=None):
     """Decode the first DataMatrix in the image. Returns a DecodeResult."""
-    results = decode_all(img, _depth)
+    results = decode_all(img, _depth, progress=progress)
     if results:
         return results[0]
     return DecodeResult()
@@ -381,12 +457,11 @@ def _white_mask(gray):
 
 
 def _dot_pitch(wmask):
-    """Module pitch (modules per symbol side) from the dotted mask's
-    periodicity, plus a prominence measure.
+    """Module counts (columns, rows) from the dotted mask's periodicity.
 
-    Both axes' spectra must peak at the same period (within one module), else
-    None is returned. A wrong module count can still pure-decode, so the pitch
-    is used to pick the size that matches the symbol's own lattice.
+    Returns (cols, rows, prominence) or None. Square and rectangular symbols
+    have different counts on the two axes, so the peaks are reported
+    separately instead of requiring them to be equal.
     """
     dark = (wmask < 128).astype(np.float32)
     est = []
@@ -394,7 +469,7 @@ def _dot_pitch(wmask):
         p = prof - prof.mean()
         f = np.abs(np.fft.rfft(p)) ** 2
         fr = np.fft.rfftfreq(len(p), d=1.0 / _DOT_WARP)
-        band = (fr >= 8) & (fr <= 34)
+        band = (fr >= 7) & (fr <= 150)
         if not band.any():
             return None
         fb, pb = fr[band], f[band]
@@ -402,9 +477,7 @@ def _dot_pitch(wmask):
         prom = float(pb[k] / (np.median(pb) + 1e-9))
         est.append((float(fb[k]), prom))
     (p0, r0), (p1, r1) = est
-    if abs(p0 - p1) > 1.0:
-        return None
-    return 0.5 * (p0 + p1), min(r0, r1)
+    return p0, p1, min(r0, r1)
 
 
 def _pure_grid_text(grid, pad=3, scale=12):
@@ -431,31 +504,40 @@ def _dotted_warp(closed, quad):
                                flags=cv2.INTER_LINEAR)
 
 
-def _dotted_grid(wmask, n):
-    cell = cv2.resize(wmask, (n, n), interpolation=cv2.INTER_AREA)
+def _dotted_grid(wmask, rows, cols=None):
+    if cols is None:
+        cols = rows
+    cell = cv2.resize(wmask, (cols, rows), interpolation=cv2.INTER_AREA)
     _, bw = cv2.threshold(cell, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     return bw < 128
 
 
-def _dotted_symbol(gray, closed, quad, n):
-    """Build a Symbol for a dotted symbol's quad at module count `n`."""
+def _dotted_symbol(gray, closed, quad, rows, cols=None):
+    """Build a Symbol for a dotted symbol's quad at (rows, cols) modules."""
+    if cols is None:
+        cols = rows
     S = _DOT_WARP
     dst = np.array([[0, 0], [S, 0], [S, S], [0, S]], dtype=np.float32)
     M = cv2.getPerspectiveTransform(np.asarray(quad, dtype=np.float32), dst)
     wgray = cv2.warpPerspective(gray, M, (S, S), flags=cv2.INTER_LINEAR)
-    grid = _dotted_grid(_dotted_warp(closed, quad), n)
-    ref = cv2.resize(wgray, (n, n),
+    grid = _dotted_grid(_dotted_warp(closed, quad), rows, cols)
+    ref = cv2.resize(wgray, (cols, rows),
                      interpolation=cv2.INTER_AREA).astype(np.float64)
     # grade.py expects dark modules to have low reflectance.
     if ref[grid].mean() > ref[~grid].mean():
         ref = 255.0 - ref
     sym = detect.Symbol()
     sym.corners = np.asarray(quad, dtype=np.float32)
-    sym.rows = sym.cols = n
+    sym.rows = rows
+    sym.cols = cols
     q = np.asarray(quad, dtype=np.float32)
-    side = 0.25 * sum(
-        float(np.hypot(*(q[(i + 1) % 4] - q[i]))) for i in range(4))
-    sym.module_px = side / n
+    horiz = 0.5 * (float(np.hypot(*(q[1] - q[0]))) +
+                   float(np.hypot(*(q[2] - q[3]))))
+    vert = 0.5 * (float(np.hypot(*(q[3] - q[0]))) +
+                  float(np.hypot(*(q[2] - q[1]))))
+    sym.module_px_x = horiz / max(1, cols)
+    sym.module_px_y = vert / max(1, rows)
+    sym.module_px = 0.5 * (sym.module_px_x + sym.module_px_y)
     sym.grid = grid
     sym.reflectance = ref
     sym.inverted = True
@@ -463,53 +545,71 @@ def _dotted_symbol(gray, closed, quad, n):
     return sym
 
 
-def _symbol_from_dotted(gray, closed, quad, expected):
+def _pitch_shape(pe):
+    """Map a (cols, rows, prom) pitch estimate to an ECC200 version shape."""
+    if pe is None:
+        return None
+    pc, pr, _prom = pe
+    matches = []
+    for shape in recover.VERSIONS:
+        rows, cols = shape
+        if abs(cols - pc) <= 1.5 and abs(rows - pr) <= 1.5:
+            matches.append(shape)
+    if not matches:
+        return None
+    return min(matches, key=lambda s: abs(s[1] - pc) + abs(s[0] - pr))
+
+
+def _symbol_from_dotted(gray, closed, quad, expected, shape_hint=None):
     """Rebuild a Symbol for a dotted code from its zxing quad.
 
     `closed` is a binary image with printed modules white (255). zxing orders
     the quad corners in symbol coordinates, so the module lattice maps
-    directly to canonical grid coordinates.
+    directly to canonical grid coordinates. `shape_hint` is zxing's own
+    module-grid shape for the decoded symbol (square or rectangular).
     """
     wmask = _dotted_warp(closed, quad)
-
-    # Sizes whose rebuilt grid decodes to the text zxing already recovered.
-    pure = {}
-    for n in _DOT_MODULE_SIZES:
-        g = _dotted_grid(wmask, n)
-        if _pure_grid_text(g) == expected:
-            pure[n] = _pattern_score_grid(g)
-
-    # The dot pitch is the symbol's own lattice, so trust it over a pure
-    # decode: a wrong module count can still decode (e.g. 32 for a 20x20
-    # symbol), giving bogus geometry. No consistent pitch -> false positive.
-    n = None
     pe = _dot_pitch(wmask)
-    if pe is not None:
-        pitch, _prom = pe
-        n0 = max(_DOT_MODULE_SIZES[0],
-                 min(_DOT_MODULE_SIZES[-1], int(round(pitch / 2.0) * 2)))
-        if n0 in pure:
-            n = n0
-        else:
-            near = [k for k in pure if abs(k - n0) <= 2]
-            if near:
-                n = min(near, key=lambda k: abs(k - n0))
-            elif _pattern_score_grid(_dotted_grid(wmask, n0)) >= _DOT_REBUILD_MIN_SCORE:
-                n = n0
-    if n is None:
+    shape = None
+    if shape_hint is not None:
+        hint = tuple(shape_hint)
+        if hint not in recover.VERSIONS:
+            return None
+        if pe is None:
+            return None
+        pc, pr, _prom = pe
+        # The dot pitch must agree with zxing's decoded shape; otherwise this
+        # is likely a wrong module-count or screen/moire false positive.
+        if abs(pc - hint[1]) > 1.5 or abs(pr - hint[0]) > 1.5:
+            return None
+        shape = hint
+    else:
+        shape = _pitch_shape(pe)
+        if shape is None:
+            return None
+    rows, cols = shape
+    g = _dotted_grid(wmask, rows, cols)
+    if _pure_grid_text(g) != expected and \
+            _pattern_score_grid(g) < _DOT_REBUILD_MIN_SCORE:
         return None
-    return _dotted_symbol(gray, closed, quad, n)
+    return _dotted_symbol(gray, closed, quad, rows, cols)
 
 
-def _symbol_from_dotted_tile(gray, closed, quad, expected):
+def _symbol_from_dotted_tile(gray, closed, quad, expected, shape_hint=None):
     """Relaxed rebuild for a small, very low-grade dotted code found on a local
     crop. The full-frame dotted pass detected nothing at all, so the text zxing
     recovered is trusted and given the best-fitting module count (these codes
     are too degraded for the pitch to be measurable)."""
-    sym = _symbol_from_dotted(gray, closed, quad, expected)
+    sym = _symbol_from_dotted(gray, closed, quad, expected, shape_hint)
     if sym is not None:
         return sym
     wmask = _dotted_warp(closed, quad)
+    if shape_hint is not None and tuple(shape_hint) in recover.VERSIONS:
+        rows, cols = shape_hint
+        g = _dotted_grid(wmask, rows, cols)
+        if (_pure_grid_text(g) == expected
+                or _pattern_score_grid(g) >= _DOT_REBUILD_MIN_SCORE):
+            return _dotted_symbol(gray, closed, quad, rows, cols)
     best, best_sc = None, -1.0
     for n in _DOT_MODULE_SIZES:
         sc = _pattern_score_grid(_dotted_grid(wmask, n))
@@ -553,9 +653,13 @@ def _dotted_scan(gray, region, offset=(0, 0), relaxed=False,
                             hit.position.top_left, hit.position.top_right,
                             hit.position.bottom_right,
                             hit.position.bottom_left)], dtype=np.float32) / scale
+                    bgrid = _barcode_grid(hit)
+                    shape_hint = (bgrid.shape if bgrid is not None
+                                  and tuple(bgrid.shape) in recover.VERSIONS
+                                  else None)
                     build = (_symbol_from_dotted_tile if relaxed
                              else _symbol_from_dotted)
-                    sym = build(region, closed, quad, hit.text)
+                    sym = build(region, closed, quad, hit.text, shape_hint)
                     if sym is None:
                         continue
                     if ox or oy:
@@ -568,7 +672,7 @@ def _dotted_scan(gray, region, offset=(0, 0), relaxed=False,
                     dec.ok = True
                     dec.text = hit.text
                     dec.bytes = bytes(hit.bytes)
-                    dec.barcode_grid = _barcode_grid(hit)
+                    dec.barcode_grid = bgrid
                     dec.position = [(float(x), float(y)) for x, y in quad]
                     dec.quad = detect._order_quad(quad)
                     dec.via_grid = True
@@ -590,7 +694,7 @@ def _dotted_results(gray):
     return _dotted_scan(gray, gray)
 
 
-def _dotted_tiles(gray, tiles=(2, 2), overlap=0.25):
+def _dotted_tiles(gray, tiles=(2, 2), overlap=0.25, progress=None):
     """Last resort for small dotted codes the full-frame pass cannot see: scan
     overlapping tiles with a local (crop) Otsu threshold. Called only when the
     full-frame dotted pass detected no symbol at all, so screen/moire photos
@@ -599,8 +703,13 @@ def _dotted_tiles(gray, tiles=(2, 2), overlap=0.25):
     H, W = gray.shape
     th, tw = H // ni, W // nj
     oy, ox = int(overlap * th), int(overlap * tw)
+    total = ni * nj
+    idx = 0
     for i in range(ni):
         for j in range(nj):
+            idx += 1
+            _emit(progress, "tiles", "Поиск мелкого точечного кода по фрагментам",
+                  f"фрагмент {idx}/{total}", 0.60 + 0.16 * (idx - 1) / total, 1.0)
             y0 = max(0, i * th - oy); y1 = min(H, (i + 1) * th + oy)
             x0 = max(0, j * tw - ox); x1 = min(W, (j + 1) * tw + ox)
             crop = gray[y0:y1, x0:x1]

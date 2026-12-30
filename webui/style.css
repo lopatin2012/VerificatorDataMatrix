@@ -225,6 +225,38 @@ main {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(260%); }
 }
+.progressmeta {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.progressstages {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.pstage {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.pstage.active { color: var(--ink); font-weight: 600; }
+.pstage.done .picon { color: var(--ok); }
+.pstage.active .picon { color: var(--accent); }
+.pstage.skipped { opacity: .7; }
+.picon { flex: 0 0 12px; text-align: center; }
+.pbody { flex: 1 1 auto; min-width: 0; }
+.pdetail { font-weight: 400; color: var(--muted); }
+.ptime { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: var(--muted); }
 .progresstip {
   margin-top: 10px;
   min-height: 32px;

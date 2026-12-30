@@ -9,7 +9,8 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [("webui", "webui"), ("favicon.ico", ".")]
 binaries = []
-hiddenimports = ["waitress"]
+hiddenimports = ["waitress", "core.nn_locator", "core.nn_config",
+                 "core.nn_setup"]
 
 # zxing-cpp ships a compiled extension; reportlab has font/data files.
 for pkg in ("zxingcpp", "reportlab"):

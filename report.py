@@ -218,7 +218,11 @@ def build_pdf(res, frame_bgr, path, crpt_info=None):
     header = [["Параметр", "Значение", "Статус", "Шкала 4/3/2/1"]]
     rows = []
     for p in res.params:
-        status = "OK" if p.level == "ok" else ("Предупреждение" if p.level == "warn" else "Ошибка")
+        if getattr(p, "counted", True):
+            status = "OK" if p.level == "ok" else (
+                "Предупреждение" if p.level == "warn" else "Ошибка")
+        else:
+            status = "Справочно"
         rows.append([p.name, p.display, status, p.scale])
     data = header + rows
     pt = Table(data, colWidths=[58 * mm, 38 * mm, 28 * mm, 46 * mm],
@@ -239,13 +243,18 @@ def build_pdf(res, frame_bgr, path, crpt_info=None):
         if i % 2 == 0:
             style.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#f3f5f9")))
     for i, p in enumerate(res.params, start=1):
-        c = colors.HexColor("#2e7d32") if p.level == "ok" else (
-            colors.HexColor("#b8860b") if p.level == "warn" else colors.HexColor("#c62828"))
+        if not getattr(p, "counted", True):
+            c = colors.HexColor("#546e7a")
+        else:
+            c = colors.HexColor("#2e7d32") if p.level == "ok" else (
+                colors.HexColor("#b8860b") if p.level == "warn"
+                else colors.HexColor("#c62828"))
         style.append(("TEXTCOLOR", (2, i), (2, i), c))
     pt.setStyle(TableStyle(style))
     story.append(pt)
     story.append(Paragraph(
-        "Грейды — оценка по ISO/IEC 15415, не сертификация.", s_small))
+        "Грейды — оценка по ISO/IEC 15415, не сертификация. "
+        "Параметры «Справочно» в итоговый грейд не входят.", s_small))
     story.append(Spacer(1, 4 * mm))
 
     # GS1 status and data

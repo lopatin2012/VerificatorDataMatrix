@@ -7,19 +7,53 @@ import numpy as np
 import zxingcpp
 
 import crpt
-from core.grade import _grade_contrast
-from core.recover import decode_grid
+from core.grade import _grade_contrast, _grade_modulation, _grade_unused_ec
+from core.recover import (VERSIONS, _grid_from_codewords, _parse_symbol,
+                          _rs_decode, _rs_encode, decode_grid,
+                          recover_image)
 from core.specials import specials_from_codewords
-from gs1 import is_gs1, parse, validate
+from gs1 import Element, is_gs1, parse, validate
 from uip import parse_uip
-from verifier import (_parse_growth, analyze, calibration_note, hri_content,
-                      to_dict)
+from verifier import (_parse_growth, analyze, analyze_all, calibration_note,
+                      hri_content, to_dict)
 
 
 def _module_map(text):
     bc = zxingcpp.create_barcode(text, zxingcpp.BarcodeFormat.DataMatrix)
     img = zxingcpp.write_barcode_to_image(bc, scale=1, add_quiet_zones=False)
     return np.asarray(img)
+
+
+def _forced_module_map(text, version):
+    bc = zxingcpp.create_barcode(
+        text, zxingcpp.BarcodeFormat.DataMatrix, version=version)
+    img = zxingcpp.write_barcode_to_image(bc, scale=1, add_quiet_zones=False)
+    return np.asarray(img)
+
+
+def _gs1_module_map(text):
+    """Build a real GS1 DataMatrix (leading FNC1) from raw AI data bytes."""
+    cw = [232]
+    for b in text.encode("latin-1"):
+        if b == 0x1D:
+            cw.append(232)  # FNC1 separator
+        else:
+            cw.append(b + 1)  # ASCII encodation
+    shape = None
+    for candidate, info in sorted(VERSIONS.items()):
+        if candidate[0] != candidate[1]:
+            continue
+        total = sum(c * d for c, d in info[4])
+        if len(cw) <= total:
+            shape = candidate
+            break
+    info = VERSIONS[shape]
+    total = sum(c * d for c, d in info[4])
+    ec = info[3]
+    cw.extend([129] * (total - len(cw)))  # PAD
+    full = _rs_encode(cw, ec)
+    grid = _grid_from_codewords(shape, full)
+    return np.where(grid, 0, 255).astype(np.uint8)
 
 
 def _render_solid(mod, cell=10, quiet=2):
@@ -62,7 +96,7 @@ def _run_checks():
     bad = parse("(01)00012345600013(21)ABC")  # wrong GTIN check digit
     check("gs1: bad GTIN check digit flagged",
           any("GTIN" in w for w in validate(bad)), str(validate(bad)))
-    unk = parse("(99)12345")
+    unk = parse("(9999)12345")
     check("gs1: unknown AI flagged",
           any("Неизвестный" in w for w in validate(unk)), str(validate(unk)))
     short = parse("(01)123")
@@ -84,10 +118,13 @@ def _run_checks():
           == [("01", "00012345600012"), ("10", "LOT21X")])
     # 4-digit measurement AI (310n = net weight) + fixed length.
     weight = parse(b"3103000123")
+    valid_weight = parse(b"0100012345600012\x1d3103000123")
     check("gs1: pattern AI 310n parsed as fixed 6 digits",
           [(e.ai, e.value) for e in weight] == [("3103", "000123")]
-          and validate(weight) == [],
-          str([(e.ai, e.value) for e in weight]))
+          and any("требуется" in w for w in validate(weight))
+          and validate(valid_weight) == [],
+          str([(e.ai, e.value) for e in weight])
+          + " " + str(validate(valid_weight)))
     bad_date = parse("(17)251332")
     check("gs1: impossible date flagged",
           any("некорректн" in w for w in validate(bad_date)),
@@ -116,6 +153,33 @@ def _run_checks():
           is_gs1(b"0100012345600012\x1d21SER",
                  parse(b"0100012345600012\x1d21SER"))
           and not is_gs1(b"HELLO-DM", parse(b"HELLO-DM")))
+    check("gs1: GSRN check digit is validated from the AI table",
+          any("контрольная" in w for w in
+              validate(parse("(8018)000000000000000001"))),
+          str(validate(parse("(8018)000000000000000001"))))
+    check("gs1: OCR/date AI 7250 is rendered as a date",
+          parse("(7250)20260724")[0].display_value() == "24.07.2026",
+          parse("(7250)20260724")[0].display_value())
+    miss = parse(b"0100012345600012\x1d7003251231235917251231")
+    check("gs1: missing FNC1 separator is warned",
+          any("разделитель" in w for w in validate(miss)),
+          str(validate(miss)))
+    excl = parse("(01)00012345600012(37)5")
+    check("gs1: excluded AI combination is warned",
+          any("несовместим" in w for w in validate(excl)),
+          str(validate(excl)))
+    non_date = validate([Element("01", "00012345600012"),
+                         Element("4300", "ACME")])
+    check("gs1: non-date formats do not produce date warnings",
+          not any("дата/время" in w for w in non_date), str(non_date))
+    opt_date = validate([Element("01", "00012345600012"),
+                         Element("7007", "251231")])
+    check("gs1: optional trailing date component is not rejected",
+          opt_date == [], str(opt_date))
+    ranged = validate(parse(
+        "(01)00012345600012(30)5(3103)000123(3920)100"))
+    check("gs1: range in requires matches a real AI",
+          ranged == [], str(ranged))
 
     # --- batch accounting (УИП): GTIN(14) + YYMMDD(6) + batch ---
     uip_text = "04601751029980260724143620000000"
@@ -164,6 +228,34 @@ def _run_checks():
           f"content={uip_res.content!r} uip={uip_res.uip}")
     check("uip: party code is not misreported as GS1",
           uip_res.symbology == "DataMatrix", uip_res.symbology)
+
+    # --- real progress events for the streaming UI ---
+    prog = []
+    analyze_all(_render_solid(mod), progress=prog.append)
+    stages = [ev.get("stage") for ev in prog]
+    check("progress: real stages include decode, grade and done",
+          "quick" in stages and "grading" in stages and stages[-1] == "done"
+          and all("fraction" in ev for ev in prog),
+          str(stages))
+
+    # --- optional neural-network locator setup/status ---
+    from core import nn_locator, nn_setup
+    st = nn_locator.status()
+    check("nn: status reports availability, reason and setup command",
+          isinstance(st, dict) and "available" in st and "reason" in st
+          and "--nn-setup" in st.get("setup_command", ""),
+          str(st))
+    plan_cpu = nn_setup.install_plan(force_cpu=True)
+    plan_gpu = nn_setup.install_plan(force_cpu=False, cuda_index="cu128")
+    check("nn: setup plan picks CPU or CUDA index locally",
+          plan_cpu["index_url"].endswith("/cpu")
+          and plan_cpu["device"] == "cpu"
+          and plan_gpu["device"] in ("cpu", "cuda")
+          and (("cu128" in plan_gpu["index_url"]) or
+               plan_gpu["index_url"].endswith("/cpu")),
+          f"{plan_cpu['index_url']} / {plan_gpu['index_url']}")
+    check("nn: sidecar source compiles",
+          bool(compile(nn_locator.SIDECAR_SOURCE, "nn_sidecar.py", "exec")))
 
     # --- geometry and grading regressions ---
     # 10 px modules at 10 um/px must report a 100 um X-dimension, not the
@@ -243,6 +335,26 @@ def _run_checks():
     check("grade: contrast thresholds follow the ISO-oriented scale",
           [_grade_contrast(v) for v in (70, 55, 40, 20, 19, 62)]
           == [4, 3, 2, 1, 0, 3])
+    check("grade: UEC thresholds are ISO 62/50/37/25",
+          [_grade_unused_ec(v) for v in
+           (62, 61.9, 50, 49.9, 37, 36.9, 25, 24.9)]
+          == [4, 3, 3, 2, 2, 1, 1, 0])
+    check("grade: modulation thresholds are ISO 50/40/30/20",
+          [_grade_modulation(v) for v in
+           (50, 49.9, 40, 39.9, 30, 29.9, 20, 19.9)]
+          == [4, 3, 3, 2, 2, 1, 1, 0])
+    mod_param = next((p for p in res.params if p.name == "Модуляция"), None)
+    check("grade: clean synthetic symbol has modulation and grade 4",
+          mod_param is not None and mod_param.grade == 4,
+          f"{mod_param.value if mod_param else None} "
+          f"({mod_param.grade if mod_param else None})")
+    diag = {p["name"]: p.get("counted")
+            for p in to_dict(res)["params"]}
+    check("grade: diagnostic parameters are marked non-counted",
+          diag.get("Свободная зона") is False
+          and diag.get("Размерность печати X") is False
+          and diag.get("Контраст символа") is True,
+          str(diag))
     illum = next((p for p in res.params
                   if p.name == "Неоднородность освещения"), None)
     check("grade: illumination uses a robust spread",
@@ -263,11 +375,19 @@ def _run_checks():
           f"read={res.read_ok} quality={res.quality_ok} "
           f"status={res.quality_status}")
     gs1_res = analyze(_render_solid(
-        _module_map("0100012345600012\x1d17251332"), quiet=3))
+        _gs1_module_map("0100012345600012\x1d17251332"), quiet=3))
     check("status: GS1 warnings are reported separately",
           gs1_res.gs1_status == "warn" and gs1_res.gs1_warnings
           and gs1_res.symbology == "GS1 DataMatrix",
           f"{gs1_res.symbology} {gs1_res.gs1_status} {gs1_res.gs1_warnings}")
+    plain_gtin = analyze(_render_solid(_module_map("0100012345600012"), quiet=3))
+    check("status: plain DataMatrix starting with a GTIN stays plain",
+          plain_gtin.content == "0100012345600012"
+          and plain_gtin.symbology == "DataMatrix"
+          and plain_gtin.gs1_status == "none"
+          and not plain_gtin.elements,
+          f"{plain_gtin.symbology} {plain_gtin.gs1_status} "
+          f"{plain_gtin.content!r}")
     check("gs1: HRI is generated for a GS1 result",
           hri_content(gs1_res).startswith("(01)")
           and "(17)" in hri_content(gs1_res), hri_content(gs1_res))
@@ -346,14 +466,119 @@ def _run_checks():
     rec_res = decode_grid(broken.tolist())
     check("recover: ECC200 corrects module errors",
           rec_res.get("ok") and rec_res.get("content") == payload20
-          and rec_res.get("errors_corrected") == 2,
-          str({k: rec_res.get(k) for k in ("ok", "error", "errors_corrected")}))
+          and rec_res.get("errors_corrected") == 2
+          and rec_res.get("uec_pct") == 77.8
+          and rec_res.get("recovery_ok") is True,
+          str({k: rec_res.get(k) for k in
+               ("ok", "error", "errors_corrected", "uec_pct")}))
     cells = broken.tolist()
     cells[1][1] = 2
     rec_unk = decode_grid(cells)
     check("recover: unknown modules are resolved",
           rec_unk.get("ok") and rec_unk.get("content") == payload20,
           str({k: rec_unk.get(k) for k in ("ok", "error", "unknown")}))
+
+    # All 48 ECC200 / DMRE sizes round-trip through our own placement/RS code.
+    all_ok = True
+    for version in range(1, 49):
+        img = _forced_module_map("A", version)
+        g = (img < 128).astype(int)
+        rv = decode_grid(g.tolist(), try_unknown=False)
+        if not (rv.get("ok") and rv.get("content") == "A"):
+            all_ok = False
+            break
+    check("recover: all 48 ECC200 and DMRE versions decode", all_ok)
+
+    cw20, coords20 = _parse_symbol(rec_grid)
+    g2 = rec_grid.copy()
+    for i in range(2):
+        rr, cc = coords20[i * 8]
+        g2[rr, cc] ^= 1
+    r2 = decode_grid(g2.tolist())
+    check("recover: 2 errors -> UEC 77.8%, production threshold OK",
+          r2.get("ok") and r2.get("content") == payload20
+          and r2.get("uec_pct") == 77.8 and r2.get("recovery_ok") is True,
+          str({k: r2.get(k) for k in ("ok", "uec_pct", "recovery_ok")}))
+    g6 = rec_grid.copy()
+    for i in range(6):
+        rr, cc = coords20[i * 8]
+        g6[rr, cc] ^= 1
+    r6 = decode_grid(g6.tolist())
+    check("recover: 6 errors decode but fail the 37% UEC production gate",
+          r6.get("ok") and r6.get("content") == payload20
+          and r6.get("uec_pct") == 33.3 and r6.get("recovery_ok") is False,
+          str({k: r6.get(k) for k in ("ok", "uec_pct", "recovery_ok")}))
+    g10 = rec_grid.copy()
+    for i in range(10):
+        rr, cc = coords20[i * 8]
+        g10[rr, cc] ^= 1
+    check("recover: errors beyond EC capacity are rejected",
+          not decode_grid(g10.tolist()).get("ok"))
+
+    # Unknown cells are erasures: 5 erasures fit, 18 exceed the 37% gate,
+    # 19 exceed the 18-codeword EC budget.
+    unk_cells = rec_grid.tolist()
+    chosen = []
+    for ci in range(len(cw20)):
+        for rr, cc in coords20[ci * 8:(ci + 1) * 8]:
+            if rec_grid[rr, cc] == 1:
+                chosen.append((ci, rr, cc))
+                break
+        if len(chosen) >= 19:
+            break
+    for _ci, rr, cc in chosen[:5]:
+        unk_cells[rr][cc] = 2
+    r_unk5 = decode_grid(unk_cells)
+    check("recover: 5 unknown codewords keep UEC above 37%",
+          r_unk5.get("ok") and r_unk5.get("content") == payload20
+          and r_unk5.get("recovery_ok") is True,
+          str({k: r_unk5.get(k) for k in ("ok", "uec_pct", "erasures")}))
+    cells18 = rec_grid.tolist()
+    for _ci, rr, cc in chosen[:18]:
+        cells18[rr][cc] = 2
+    r_unk18 = decode_grid(cells18)
+    check("recover: 18 erasures decode but fail the 37% UEC gate",
+          r_unk18.get("ok") and r_unk18.get("recovery_ok") is False
+          and r_unk18.get("uec_pct") == 0.0,
+          str({k: r_unk18.get(k) for k in ("ok", "uec_pct", "recovery_ok")}))
+    cells19 = rec_grid.tolist()
+    for _ci, rr, cc in chosen[:19]:
+        cells19[rr][cc] = 2
+    check("recover: 19 unknown codewords exceed ECC capacity",
+          not decode_grid(cells19).get("ok"))
+
+    rect_grid = (_forced_module_map("A", 27) < 128).astype(int)
+    rc, rcoords = _parse_symbol(rect_grid)
+    for i in range(2):
+        rr, cc = rcoords[i * 8]
+        rect_grid[rr, cc] ^= 1
+    r_rect = decode_grid(rect_grid.tolist())
+    check("recover: rectangular 12x26 ECC200 recovery",
+          r_rect.get("ok") and r_rect.get("content") == "A"
+          and r_rect.get("size") == "12x26",
+          f"{r_rect.get('ok')} {r_rect.get('size')} {r_rect.get('error')}")
+
+    # Combined errors + erasures in one RS block: 2 errors + 3 erasures.
+    rs_data = [131, 130, 131, 153, 232, 129, 129, 129]
+    rs_cw = _rs_encode(rs_data, 18)
+    rs_bad = list(rs_cw)
+    for idx in (0, 1, 2):
+        rs_bad[idx] ^= 0x5A          # erasures (unknown-looking values)
+    for idx in (10, 11):
+        rs_bad[idx] ^= 0x33          # unknown-position errors
+    rs_fixed = _rs_decode(rs_bad, 18, erasures=[0, 1, 2])
+    check("recover: RS fixes 2 errors + 3 erasures",
+          rs_fixed[0] == rs_cw and rs_fixed[1:] == (2, 3, 7),
+          str(rs_fixed[1:]))
+
+    rect_dotted = cv2.cvtColor(
+        _render_dotted(_forced_module_map("HELLO", 27), cell=14),
+        cv2.COLOR_GRAY2BGR)
+    r_dotted = recover_image(rect_dotted)
+    check("recover: dotted rectangular 12x26 via dot lattice",
+          r_dotted.get("ok") and r_dotted.get("content") == "HELLO"
+          and r_dotted.get("size") == "12x26",
+          str({k: r_dotted.get(k) for k in ("ok", "size", "error")}))
 
     # --- FNC1 vs GS special characters from raw codewords ---
     sp_fnc1 = specials_from_codewords([232, 41, 232, 42], b"(\x1d)")

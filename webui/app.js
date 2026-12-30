@@ -36,7 +36,7 @@ function setStatus(text, color) {
 // Chestny Znak works, and DataMatrix facts. `kind` selects the badge style.
 const PROCESS_TIPS = [
   { kind: "site", label: "Сайт", text: "Находит все DataMatrix на фото и показывает каждый отдельным результатом — можно переключаться в списке кодов." },
-  { kind: "site", label: "Сайт", text: "Грейд печати считается по параметрам ISO/IEC 15415: контраст, неоднородность, сетка, тихая зона, запас коррекции ошибок." },
+  { kind: "site", label: "Сайт", text: "Грейд печати считается по параметрам ISO/IEC 15415: контраст, модуляция, сетка, фиксированный шаблон, запас коррекции ошибок." },
   { kind: "site", label: "Сайт", text: "Красные зоны на сцене показывают проблемные места символа, а карточка качества — параметр, который тянет грейд вниз." },
   { kind: "site", label: "Сайт", text: "Калибровку можно задать в мкм/px или пересчитать по паспортному X-dim — тогда размеры будут в микронах." },
   { kind: "site", label: "Сайт", text: "PDF-отчёт содержит класс, шкалу 4/3/2/1, параметры, данные GS1 и сведения Честного знака." },
@@ -57,6 +57,18 @@ const PROCESS_TIPS = [
 ];
 let _progressTipTimer = null;
 let _progressTipIndex = 0;
+const progressState = {
+  started: 0,
+  stages: [],
+  active: null,
+  fraction: 0,
+  uploadPct: 0,
+  displayPct: 0,
+  timer: null,
+  serverNowMs: 0,
+  serverSyncedAt: 0,
+  phase: "upload",
+};
 
 function showProcessTip(index) {
   const el = $("progresstip");
@@ -70,6 +82,108 @@ function showProcessTip(index) {
   el.appendChild(document.createTextNode(" " + tip.text));
 }
 
+function progressElapsedSec() {
+  return Math.max(0, performance.now() / 1000 - progressState.started);
+}
+
+function serverElapsedMs() {
+  return progressState.serverNowMs +
+    (performance.now() / 1000 - progressState.serverSyncedAt) * 1000;
+}
+
+function fmtSec(value) {
+  const v = Math.max(0, Number(value) || 0);
+  return v.toFixed(1).replace(".", ",");
+}
+
+function renderProgressStages() {
+  const list = $("progressstages");
+  if (!list) return;
+  list.innerHTML = "";
+  progressState.stages.forEach((st, idx) => {
+    const li = document.createElement("li");
+    const stateCls = st.skipped ? "skipped" : (st.active ? "active" : "done");
+    li.className = "pstage " + stateCls;
+    li.dataset.stage = String(idx);
+    const icon = document.createElement("span");
+    icon.className = "picon";
+    icon.textContent = st.skipped ? "—" : (st.active ? "●" : "✓");
+    const body = document.createElement("span");
+    body.className = "pbody";
+    const label = document.createElement("span");
+    label.className = "plabel";
+    label.textContent = st.label;
+    body.appendChild(label);
+    if (st.detail) {
+      const detail = document.createElement("span");
+      detail.className = "pdetail";
+      detail.textContent = " · " + st.detail;
+      body.appendChild(detail);
+    }
+    const time = document.createElement("span");
+    time.className = "ptime";
+    if (st.skipped) {
+      time.textContent = "пропущено";
+    } else if (st.active) {
+      time.textContent = fmtSec(Math.max(0, (serverElapsedMs() - st.startMs) / 1000)) + " с";
+    } else {
+      time.textContent = fmtSec(Math.max(0, (st.endMs - st.startMs) / 1000)) + " с";
+    }
+    li.appendChild(icon);
+    li.appendChild(body);
+    li.appendChild(time);
+    list.appendChild(li);
+  });
+}
+
+function updateProgressMeta() {
+  const meta = $("progressmeta");
+  if (!meta) return;
+  const elapsed = progressElapsedSec();
+  if (progressState.phase === "upload") {
+    meta.textContent = "Передача файла на сервер · прошло " + fmtSec(elapsed) + " с";
+    return;
+  }
+  let text = "Прошло: " + fmtSec(elapsed) + " с";
+  const active = progressState.active;
+  if (active && !active.skipped) {
+    text += " · этап: " + active.label;
+    if (active.eta) text += " · ориентир ещё ~" + fmtSec(active.eta) + " с";
+  }
+  meta.textContent = text;
+  const activeIdx = progressState.stages.findIndex(st => st.active);
+  if (activeIdx >= 0 && !progressState.stages[activeIdx].skipped) {
+    const timeEl = $("progressstages") &&
+      $("progressstages").querySelector('[data-stage="' + activeIdx + '"] .ptime');
+    if (timeEl) {
+      timeEl.textContent = fmtSec(Math.max(0,
+        (serverElapsedMs() - progressState.stages[activeIdx].startMs) / 1000)) + " с";
+    }
+  }
+}
+
+function tickProgress() {
+  const box = $("progress");
+  if (!box || box.hidden) return;
+  const fill = $("progressfill");
+  let target = progressState.uploadPct;
+  const active = progressState.active;
+  if (progressState.phase === "server" && active) {
+    const base = 20 + progressState.fraction * 80;
+    const eta = Number(active.eta) || 0;
+    const stageElapsed = Math.max(0,
+      (serverElapsedMs() - active.startMs) / 1000);
+    const creep = eta > 0 ? Math.min(5, stageElapsed / eta * 5) : 0;
+    target = Math.min(96, base + creep);
+  }
+  progressState.displayPct = Math.max(
+    progressState.displayPct, Math.min(97, target));
+  if (fill) fill.style.width = progressState.displayPct.toFixed(1) + "%";
+  const pctEl = $("progresspct");
+  if (pctEl) pctEl.textContent = Math.round(progressState.displayPct) + "%";
+  updateProgressMeta();
+}
+
 function startProgress(title) {
   const box = $("progress");
   if (!box) return;
@@ -79,6 +193,17 @@ function startProgress(title) {
   const fill = $("progressfill");
   fill.classList.remove("indeterminate");
   fill.style.width = "0%";
+  progressState.started = performance.now() / 1000;
+  progressState.stages = [];
+  progressState.active = null;
+  progressState.fraction = 0;
+  progressState.uploadPct = 0;
+  progressState.displayPct = 0;
+  progressState.serverNowMs = 0;
+  progressState.serverSyncedAt = performance.now() / 1000;
+  progressState.phase = "upload";
+  renderProgressStages();
+  updateProgressMeta();
   _progressTipIndex = 0;
   showProcessTip(0);
   if (_progressTipTimer) clearInterval(_progressTipTimer);
@@ -86,24 +211,63 @@ function startProgress(title) {
     _progressTipIndex = (_progressTipIndex + 1) % PROCESS_TIPS.length;
     showProcessTip(_progressTipIndex);
   }, 5000);
+  if (progressState.timer) clearInterval(progressState.timer);
+  progressState.timer = setInterval(tickProgress, 100);
 }
 
 function setProgress(pct, title) {
   const fill = $("progressfill");
   if (!fill) return;
   fill.classList.remove("indeterminate");
-  fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
-  $("progresspct").textContent = Math.round(pct) + "%";
+  progressState.uploadPct = Math.max(0, Math.min(20, pct));
+  progressState.displayPct = Math.max(progressState.displayPct,
+    progressState.uploadPct);
+  fill.style.width = progressState.displayPct.toFixed(1) + "%";
+  $("progresspct").textContent = Math.round(progressState.displayPct) + "%";
   if (title) $("progresstitle").textContent = title;
+  updateProgressMeta();
 }
 
-function indeterminateProgress(title) {
-  const fill = $("progressfill");
-  if (!fill) return;
-  fill.classList.add("indeterminate");
-  fill.style.width = "";
-  $("progresspct").textContent = "…";
-  if (title) $("progresstitle").textContent = title;
+function handleProgressEvent(ev) {
+  if (!ev || ev.type !== "stage") return;
+  progressState.phase = "server";
+  const nowMs = Number.isFinite(Number(ev.elapsed_ms))
+    ? Number(ev.elapsed_ms) : progressState.serverNowMs;
+  progressState.serverNowMs = nowMs;
+  progressState.serverSyncedAt = performance.now() / 1000;
+  const stageId = ev.stage || "stage";
+  const active = progressState.active;
+  if (active && active.id === stageId) {
+    if (ev.detail) active.detail = ev.detail;
+    if (ev.fraction != null) active.fraction = Number(ev.fraction);
+    if (ev.eta != null) active.eta = Number(ev.eta);
+    progressState.fraction = active.fraction;
+  } else {
+    if (active) {
+      active.active = false;
+      active.endMs = nowMs;
+    }
+    const detail = ev.detail || "";
+    const skipped = stageId === "nn_skip" || detail.startsWith("пропущен");
+    const item = {
+      id: stageId,
+      label: ev.label || stageId,
+      detail,
+      startMs: nowMs,
+      endMs: null,
+      eta: ev.eta,
+      fraction: Number(ev.fraction) || 0,
+      active: true,
+      skipped,
+    };
+    progressState.stages.push(item);
+    progressState.active = item;
+    progressState.fraction = item.fraction;
+  }
+  $("progresstitle").textContent =
+    progressState.active ? progressState.active.label : "Анализ...";
+  renderProgressStages();
+  updateProgressMeta();
 }
 
 function stopProgress() {
@@ -112,6 +276,10 @@ function stopProgress() {
   if (_progressTipTimer) {
     clearInterval(_progressTipTimer);
     _progressTipTimer = null;
+  }
+  if (progressState.timer) {
+    clearInterval(progressState.timer);
+    progressState.timer = null;
   }
 }
 
@@ -556,7 +724,7 @@ function renderResult(r) {
   $("verdict").textContent = good ? "ГОДЕН" : "БРАК";
   $("verdict").className = "verdict " + (good ? "ok" : "bad");
   $("verdict").style.color = good ? "#2e7d32" : "#c62828";
-  const graded = (r.params || []).filter((p) => p.level);
+  const graded = (r.params || []).filter((p) => p.level && p.counted !== false);
   const worst = graded.length
     ? graded.reduce((a, b) => (b.grade < a.grade ? b : a))
     : null;
@@ -602,13 +770,13 @@ function renderResult(r) {
 function renderParams(data) {
   const wrap = $("params");
   wrap.innerHTML = "";
-  const keys = ["Контраст символа", "Неоднородность сетки",
-                "Размерность печати X", "Последовательность тактовых модулей"];
+  const keys = ["Контраст символа", "Модуляция",
+                "Неоднородность сетки", "Запас коррекции ошибок"];
   const map = {
     "Контраст символа": "Контраст символа",
+    "Модуляция": "Модуляция",
     "Неоднородность сетки": "Неоднородность сетки",
-    "Размерность печати X": "Размерность печати X",
-    "Последовательность тактовых модулей": "Последовательность тактовых модулей",
+    "Запас коррекции ошибок": "Запас коррекции ошибок",
   };
   const labels = {
     good: "хорошо", warn: "допустимо", bad: "брак", unknown: "нет данных",
@@ -636,7 +804,8 @@ function renderParams(data) {
 function renderDefects(data) {
   const wrap = $("defects");
   wrap.innerHTML = "";
-  const bad = (data.params || []).filter(p => p.level && p.level !== "ok");
+  const bad = (data.params || []).filter(
+    p => p.level && p.level !== "ok" && p.counted !== false);
   const countEl = $("defectcount");
   if (countEl) countEl.textContent = bad.length ? String(bad.length) : "";
   if (!bad.length) {
@@ -669,9 +838,10 @@ function recommend(name) {
   if (name.includes("Размерность печати")) return "Рекомендация: отрегулировать чернила / давление печати.";
   if (name.includes("шаблона") || name.includes("тактовых")) return "Рекомендация: проверить чистоту формы и материала.";
   if (name.includes("Контраст")) return "Рекомендация: улучшить контраст краски и подложки.";
+  if (name.includes("Модуляция")) return "Рекомендация: проверить резкость и равномерность печати.";
   if (name.includes("Неоднородность")) return "Рекомендация: проверить равномерность освещения и сетки.";
   if (name.includes("Декодирование")) return "Код не читается — требуется перепечатка.";
-  if (name.includes("Запас коррекции")) return "Рекомендация: снизить повреждения модулей.";
+  if (name.includes("Запас коррекции")) return "Рекомендация: снизить повреждения модулей; порог ЧЗ — запас ≥ 37%.";
   return "Рекомендация: проверить технологический процесс нанесения.";
 }
 
@@ -986,8 +1156,9 @@ function renderReport(data) {
   lines.push("");
   lines.push("Параметры ISO 15415 (оценка, не сертификация):");
   (data.params || []).forEach(p => {
-    const mark = p.level === "ok" ? "OK" : (p.level === "warn" ? "WARN" : "FAIL");
-    lines.push("  [" + mark + "] " + p.name + ": " + (p.display || p.value));
+    const mark = p.counted === false ? "INFO" : (p.level === "ok" ? "OK" : (p.level === "warn" ? "WARN" : "FAIL"));
+    const diag = p.counted === false ? " [справочно]" : "";
+    lines.push("  [" + mark + "] " + p.name + ": " + (p.display || p.value) + diag);
   });
   lines.push("");
   lines.push("Шкала оценок 4/3/2/1:");
@@ -1388,26 +1559,79 @@ function analyze(file, options = {}) {
   startProgress("Загрузка изображения...");
 
   const xhr = new XMLHttpRequest();
-  xhr.open("POST", "api/analyze");
-  xhr.timeout = 120000;
+  xhr.open("POST", "api/analyze_stream");
+  xhr.timeout = 180000;
+  let respOffset = 0;
+  let lineBuf = "";
+  let finalData = null;
+  let streamError = "";
+
+  function consumeResponse(final) {
+    const text = xhr.responseText || "";
+    if (text.length > respOffset) {
+      lineBuf += text.slice(respOffset);
+      respOffset = text.length;
+    }
+    let idx;
+    while ((idx = lineBuf.indexOf("\n")) >= 0) {
+      const line = lineBuf.slice(0, idx).trim();
+      lineBuf = lineBuf.slice(idx + 1);
+      if (!line) continue;
+      let ev;
+      try { ev = JSON.parse(line); } catch (e) { continue; }
+      if (ev.type === "stage") handleProgressEvent(ev);
+      else if (ev.type === "result") finalData = ev.payload;
+      else if (ev.type === "error") streamError = ev.error || "Ошибка анализа";
+    }
+    if (final && lineBuf.trim()) {
+      const line = lineBuf.trim();
+      lineBuf = "";
+      try {
+        const ev = JSON.parse(line);
+        if (ev.type === "stage") handleProgressEvent(ev);
+        else if (ev.type === "result") finalData = ev.payload;
+        else if (ev.type === "error") streamError = ev.error || "Ошибка анализа";
+      } catch (e) { /* trailing non-JSON */ }
+    }
+  }
+
   xhr.upload.onprogress = (e) => {
     if (!e.lengthComputable) return;
-    setProgress(e.loaded / e.total * 60, "Загрузка изображения...");
+    setProgress(e.loaded / e.total * 20, "Загрузка изображения...");
   };
-  xhr.upload.onload = () => indeterminateProgress("Анализ изображения...");
+  xhr.upload.onload = () => {
+    setProgress(20, "Файл загружен — начинаем анализ...");
+  };
+  xhr.onprogress = () => consumeResponse(false);
   xhr.onload = () => {
-    stopProgress();
-    let data = {};
-    try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
-    if (!data.image) {
-      setStatus(data.error || ("Ошибка анализа (HTTP " + xhr.status + ")"),
+    consumeResponse(true);
+    if (!finalData && !streamError) {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
+      if (data && data.image) finalData = data;
+      else streamError = data.error || ("Ошибка анализа (HTTP " + xhr.status + ")");
+    }
+    if (!finalData) {
+      stopProgress();
+      setStatus(streamError || ("Ошибка анализа (HTTP " + xhr.status + ")"),
         "#c62828");
       return;
     }
-    setImage(data.image);
-    render(data);
-    if (data.results && data.results.length) {
-      saveHistory(file, data.results, um, options.replaceId);
+    if (!finalData.image) {
+      stopProgress();
+      setStatus(finalData.error || streamError ||
+        ("Ошибка анализа (HTTP " + xhr.status + ")"), "#c62828");
+      return;
+    }
+    progressState.displayPct = 100;
+    const fill = $("progressfill");
+    if (fill) fill.style.width = "100%";
+    $("progresspct").textContent = "100%";
+    stopProgress();
+    setImage(finalData.image);
+    render(finalData);
+    if (finalData.results && finalData.results.length) {
+      saveHistory(file, finalData.results, um, options.replaceId);
     } else {
       loadHistory();
     }
@@ -1823,8 +2047,9 @@ function renderRecoverGrid() {
   if (!wrap) return;
   wrap.innerHTML = "";
   const cells = recoverState.cells;
-  const n = cells ? cells.length : recoverState.size || 20;
-  wrap.style.setProperty("--cols", String(n));
+  const cols = cells && cells[0] ? cells[0].length
+    : (recoverState.cols || recoverState.size || 20);
+  wrap.style.setProperty("--cols", String(cols));
   if (!cells) return;
   const cellsRef = cells;
   cellsRef.forEach((row, r) => row.forEach((v, c) => {
@@ -1865,6 +2090,8 @@ function showRecoverResult(res) {
 function applyRecoverResponse(data, edited) {
   if (data && data.size && Array.isArray(data.cells)) {
     recoverState.size = data.size;
+    recoverState.rows = data.rows || data.cells.length;
+    recoverState.cols = data.cols || (data.cells[0] ? data.cells[0].length : 0);
     recoverState.cells = data.cells.map(row => row.slice());
     if (!edited) {
       recoverState.original = data.cells.map(row => row.slice());
@@ -1875,10 +2102,19 @@ function applyRecoverResponse(data, edited) {
     recoverState.result = data;
     const nErr = data.errors_corrected || 0;
     let msg = "Код сошёлся. Исправлено ошибок ECC 200: " + nErr;
+    if (data.erasures) msg += " · стёртых кодовых слов: " + data.erasures;
+    if (data.uec_pct != null) {
+      msg += " · запас коррекции: " + String(data.uec_pct).replace(".", ",") + "%";
+    }
     if (data.gs1_status === "warn" && data.gs1_warnings && data.gs1_warnings.length) {
       msg += " · GS1 предупреждений: " + data.gs1_warnings.length;
     }
-    setRecoverStatus(msg, "ok");
+    if (data.recovery_ok === false) {
+      msg += " · НИЖЕ ПОРОГА 37% (только чтение, не годен)";
+      setRecoverStatus(msg, "err");
+    } else {
+      setRecoverStatus(msg, "ok");
+    }
     showRecoverResult(data);
   } else {
     recoverState.result = null;

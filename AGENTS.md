@@ -9,6 +9,10 @@ The working tree often carries uncommitted edits — run `git status` before
 assuming it is clean. `README.md` is the (Russian) user documentation; update it
 when user-facing behavior changes.
 
+**After completing any task, call a subagent (`general`) to independently
+verify the result** (inspect the diff, run `main.py --selftest` and any focused
+checks) before reporting it as done.
+
 ## Commands
 
 Always invoke the repo venv explicitly. Bare `python` is the system 3.14.5 with
@@ -31,47 +35,62 @@ none of the app's deps (README says the same).
 docker build -t dm-verifier .
 docker run --rm -p 8501:8501 dm-verifier
 
-# standalone Windows exe
+# standalone Windows exe (torch stays out; NN setup is local/optional)
 .venv\Scripts\python.exe -m pip install pyinstaller
 .\build.ps1
+
+# optional neural locator: setup/status (source .venv; release exe creates
+# .nn-venv + downloads models/dm_corners.pth + writes nn_config.json)
+.venv\Scripts\python.exe main.py --nn-setup [--nn-cpu] [--nn-dry-run]
+.venv\Scripts\python.exe main.py --nn-status
 ```
 
-`--um-per-px` sets the calibration (default 10.0 µm/px). There is no lint,
-typecheck, formatter, or codegen config — don't invent one.
+`--um-per-px` sets the calibration (omitted = 10.0 µm/px, flagged
+approximate). There is no lint, typecheck, formatter, or codegen config — don't
+invent one.
 
 ## Environment and local data
 
-- Venv is Python 3.13.7 with core deps installed. No torch anywhere, so the NN
-  locator is skipped; to exercise it install `requirements-ml.txt` (CUDA wheel
-  index) first. Pin new libs only when Python 3.13 wheels exist.
-- `samples/`, `training/`, `models/`, `docs/` are `.gitignore`d and absent from
-  this checkout (the owner's calibration set grows under `samples/new_codes/`).
-  `docs/` holds CRPT API PDFs and must never be committed.
+- Local `.venv` is Python 3.11.9 with core deps installed (README/CI/Docker
+  say 3.13, and CI/Docker run 3.13); pin new libs with wheels for both. No
+  torch by default, so the NN locator is skipped and progress shows `nn_skip`
+  with the setup command. Use `main.py --nn-setup` (or `tools\setup_nn.bat`)
+  for local setup: source mode installs torch/torchvision into `.venv`; frozen
+  exe creates `.nn-venv` next to exe, downloads model from release asset
+  `dm_corners.pth`, writes `nn_config.json` and runs inference via
+  `core/nn_locator.py` sidecar (torch is NOT bundled into the exe).
+  `nn_config.json`, `.nn-venv/`, `.nn-sidecar/` are gitignored local files.
+  `--nn-status` / `GET /api/nn/status` report mode/device/model/reason.
+- `samples/`, `training/`, `models/`, `docs/` present locally on this machine
+  are `.gitignore`d: never commit them. `samples/` is the owner's calibration
+  set (includes `new_codes/`); `docs/` holds CRPT API PDFs.
 - `test_image_codes/` (real product-pack photos when present locally) is
   `.gitignore`d and not in git, so `git add .` cannot stage customer packaging;
   it also stays out of the Docker image. Use it for manual decode checks.
 - `webui/` is served statically: never write generated files there. PDFs go to
-  `PDF_DIR` (temp); a stale untracked `webui/_report.pdf` may exist locally —
-  don't commit it.
-- Use `-X utf8` when piping Cyrillic output to files (console may mojibake).
+  `PDF_DIR` (temp).
+- Use `-X utf8` when capturing/piping Cyrillic or `--json` output (e.g.
+  `... | Select-String`): Python's cp1251 stdout raises `UnicodeEncodeError`
+  on `×` otherwise.
 - `LICENSE` is MIT, Copyright (c) 2026 Maxim Lopatin; keep it and the README
   license section.
 
 ## Testing
 
-`main.py --selftest` (`selftest.py`) is self-contained: GS1 parsing/validation
-(including GS-separated variable fields and dates), UIP party-account parsing,
-CRPT response normalization, plus synthetic solid, dotted, and inverted
-DataMatrix decode, geometry/grading and ECC200 recovery regressions (60 checks).
-It asserts that dimensions are reported in source microns, that a rectangular
-ECC200 symbol (12x26) is not penalised for its aspect ratio, that the default
-calibration is flagged, that report values use a decimal comma, that
-read/GS1/quality statuses and threshold scales are exposed, and that GS1
-detection, dates, expiry warnings and HRI are correct. Real images are not
-in git, so still verify decode/geometry changes manually against
-`test_image_codes/` or the owner's `samples/`. CI
-(`.github/workflows/ci.yml`) runs the same command on Ubuntu after installing
-`libgl1`/`libglib2.0-0`.
+`main.py --selftest` (`selftest.py`) is self-contained and builds its own
+synthetic GS1 DataMatrix images (leading FNC1 codeword 232, real ECC200
+placement/RS parity) rather than relying on external datasets: GS1 full-AI
+parsing/validation, UIP party-account parsing, CRPT normalization, solid/
+dotted/inverted decode, geometry/grading, UEC thresholds, RS error+erasure
+recovery, all 48 ECC200/DMRE versions, rectangular dotted recovery,
+non-date/optional-date/range-requires GS1 cases, progress-stage events and
+optional NN setup/status planning (86 checks). It asserts source-micron dimensions, rectangular 12x26 aspect,
+default calibration warning, decimal comma, separate read/GS1/quality and
+threshold scales, dates/expiry/HRI, and that a plain DataMatrix starting with
+a valid GTIN stays plain. Real images are not in git, so still verify
+decode/geometry changes manually against `test_image_codes/` or the owner's
+`samples/`. CI (`.github/workflows/ci.yml`) runs the same command on Ubuntu
+after installing `libgl1`/`libglib2.0-0`.
 
 ## Architecture
 
@@ -91,10 +110,15 @@ in git, so still verify decode/geometry changes manually against
   free-port pick avoids serving stale code. `evaluate_grades.py` compares
   `G0..G4` / `G_ERROR` filename labels with our grade (confusion matrix,
   `--csv`, `--json`, `--strict`); no network, no app changes.
-- `verifier.analyze_all(img)` is the pipeline entry: decode + grid + grades +
-  GS1 for **every** symbol, returning a list of `Result` sorted best-first
-  (highest grade first, decoded breaks ties); `analyze(img)` returns the first or an error
-  Result. `um_per_px=None` selects `DEFAULT_UM_PER_PX` and sets
+- `verifier.analyze_all(img, um_per_px=None, progress=None)` is the pipeline
+  entry: decode + grid + grades + GS1 for **every** symbol, returning a list of
+  `Result` sorted best-first (highest grade first, decoded breaks ties);
+  `analyze(img)` returns the first or an error Result. `progress` is an
+  optional callback receiving `{stage, label, detail, fraction, eta}` events;
+  stages are emitted by `core/decode.py` (`quick`, `grid`, `locate`, `dotted`,
+  `tiles` per fragment, `nn`/`nn_skip`, `decode_done`) and by `verifier`
+  (`prepare`, `grading`, `done`). Never fake a stage in the UI; show skipped
+  NN when torch/model is unavailable. `um_per_px=None` selects `DEFAULT_UM_PER_PX` and sets
   `Result.calibration_default=True`; `calibration_note()`/`calibration_warning()`
   feed every report. `overall_class` is human-readable (`4,0 · 22×22 · 160 мкм`),
   while `class_code` keeps the compact `4.0/22/160`. Statuses are separate:
@@ -102,12 +126,14 @@ in git, so still verify decode/geometry changes manually against
   `quality_ok`/`quality_status` (`good|bad|unknown`), while `good` is the
   combined verdict. `to_dict()` carries all of them plus `um_per_px`,
   `calibration_default/note/warning`, `module_px_x/y`, the party-accounting
-  `uip` dict and per-param
-  `display`/`scale`; `content_hri`, per-element `ai`/`label`/`display_value`,
-  and `symbology` are here too. `hri_content()`, `score_of`, `is_good`,
-  `plain_content`, and `problem_regions` live here too. GS1 vs plain is decided
-  by `gs1.is_gs1` + `DecodeResult.symbology_id` (`]d2`/`]d5`); plain codes get
-  no elements/warnings.
+  `uip` dict and per-param `display`/`scale`/`counted`; `content_hri`,
+  per-element `ai`/`label`/`display_value`, and `symbology` are here too.
+  `hri_content()`, `score_of`, `is_good`, `plain_content`, and
+  `problem_regions` live here too. GS1 vs plain is decided by leading FNC1
+  (`content_specials.leading`) or `symbology_id` `]d2` (plus `is_gs1` only if
+  neither is available); plain codes get no elements/warnings. If decoded
+  `uec` is missing, `recover.estimate_uec(sym.grid)` computes it from the
+  corrected codewords; `grade_symbol` receives `expected_grid=dec.barcode_grid`.
 - `core/decode.py` — `decode_all` returns one `DecodeResult` per symbol,
   deduped by quad. zxing gets an RGB image, and gray comes from
   `cvtColor(BGR2GRAY)` — **never** `cv2.imread(..., IMREAD_GRAYSCALE)`, which
@@ -126,13 +152,15 @@ in git, so still verify decode/geometry changes manually against
   auto-detected count and nearby even sizes, then 20x20/22x22 (samples are
   mostly those).
 - Dotted / white-on-dark fallback (`_dotted_results`, only when nothing
-  decoded): morphological close, zxing locate, warp `255 - closed`, resample
-  N×N where N comes from the symbol's dot pitch (`_dot_pitch` FFT, both axes
-  must agree) rather than the first size that pure-decodes. Rejecting an
-  inconsistent pitch keeps screen/moiré photos from becoming false positives.
-  If full-frame detection found nothing at all, `_dotted_tiles` retries 2x2
-  crops with local Otsu. Symbol reflectance is inverted so `grade.py`'s
-  "dark module = low reflectance" assumption holds.
+  decoded): morphological close, zxing locate, warp `255 - closed`, resample to
+  the decoded `barcode_grid` shape (square or rectangular; fallback uses the
+  per-axis dot-pitch FFT counts `(cols, rows)`), not the first size that
+  pure-decodes. Rejecting an inconsistent pitch keeps screen/moiré photos from
+  becoming false positives. If full-frame detection found nothing at all,
+  `_dotted_tiles` retries 2x2 crops with local Otsu. Symbol reflectance is
+  inverted so `grade.py`'s "dark module = low reflectance" assumption holds.
+  The explicit «Восстановить код» path uses `recover_image` (DoG dots + lattice
+  fit) and supports rectangular symbols too.
 - `core/detect.py` — L-pattern locator (zxing positions + run-based fallback)
   and perspective-warp grid extraction; tries both polarities. `module_px` and
   `module_px_x/y` are in **source image pixels**, not in the 800-px warp frame
@@ -141,42 +169,62 @@ in git, so still verify decode/geometry changes manually against
   from `verifier._analyze_one`; `Symbol.quiet_zone` is in modules. For dotted
   symbols it stays `None` and `grade.py` falls back to 1.0.
 - `core/nn_locator.py` — optional ResNet18 corner regressor, lazy `torch`
-  import; missing torch is silently ignored. Last-resort crop-then-decode.
-- `core/recover.py` - damaged/dotted DataMatrix recovery: DoG dot detection,
-  square label candidates, FFT+ICP affine lattice fit (10-26 square sizes,
-  `VERSIONS` table), ECC200 placement + RS correction; `decode_grid` takes
-  cells `0/1/2` (light/dark/unknown) and brute-forces up to 12 unknown cells
-  across all 8 orientations. Uses zxing-generated canonical templates per size
-  to rebuild a standard grid for `is_pure` decode. Tested on owner's dotted
-  20x20 GS1 photos (`test_image_codes/` when present).
-- `core/grade.py` - parameter grades 0-4, overall = minimum. Thresholds are
-  approximate (see Known gaps). Parameter names are exact Russian strings that
-  `problem_regions` and the UI match; renaming one silently breaks the heatmap.
-  Axial non-uniformity compares the physical **module pitch** along X/Y, never
-  the row/column counts (that zeroed every rectangular ECC200 symbol). Values
-  use a Russian decimal comma; print growth is signed (`+2,0 мкм; +2,0%`) and
-  quiet zone is `2,8 мод.`. `SCALES` holds the **actual** 4/3/2/1 thresholds
-  used by the code; `Param.scale` feeds the PDF/CLI/web reports (do not
-  replace them with ISO numbers unless the grades themselves are recalibrated).
-  `grade_symbol(..., uec=...)` uses zxing's UEC ratio when present and only
-  falls back to `SC-20` for grid/dotted paths. Symbol contrast now uses the
-  ISO-oriented bands `70/55/40/20`; illumination non-uniformity uses a robust
-  MAD-based spread (`_relative_mad`) so one edge-affected light module cannot
-  turn a clean code into a 12% failure. The remaining parameters are still
-  approximate. Use `tools/evaluate_grades.py` before changing more thresholds.
-  `verifier.is_good` treats a decoded code with `min_grade > 1.5` as good — that
-  is the Chestny Znak print-quality threshold, so grade 2,0 passes: never
-  describe 2,0 as a failure in the UI, help texts or tips. The Товар tab help
-  spells this out (statuses in ГИС МТ, answer meanings, grade bands).
-- `gs1.py` — parses AIs from raw bytes or HRI; a GS/FNC1 separator is
-  authoritative for variable-length fields. Supports pattern AIs (310n–316n,
-  390n–395n). `validate()` returns warnings (unknown AI, fixed-length mismatch,
-  impossible dates, expired/near-expiry 15/16/17, GTIN/SSCC mod-10), surfaced
-  as `Result.gs1_warnings`. `is_gs1()` is a documented heuristic: FNC1/GS or
-  `]d2`/`]d5` or a valid GTIN/SSCC/ITIP at the start; a plain numeric DataMatrix
-  starting with a valid GTIN is the ambiguous case. `Element.display_value()`
-  renders `ДД.ММ.ГГГГ` (DD=00 -> last day), `display_label()` avoids
-  "AI 17 [AI 17]", and `format_gs1_date()` is shared with the expiry check.
+  import; missing torch is silently ignored. Loads model/config via
+  `core/nn_config.py` relative to repo root or frozen exe dir. Supports
+  in-process torch or a local sidecar process (`.nn-venv` Python + generated
+  `.nn-sidecar/nn_sidecar.py`, raw RGB over stdin, 8 corner floats JSON out)
+  for the release exe; detects NVIDIA hardware via `nvidia-smi` for setup
+  planning. `core/nn_setup.py` implements `--nn-setup` (CPU/CUDA wheel index,
+  venv creation, model download from `releases/latest/download/dm_corners.pth`,
+  config write); `tools/setup_nn.bat` is the source launcher and
+  `tools/setup_nn_release.bat` is the release-side launcher next to the exe.
+  Last-resort crop-then-decode; `--nn-status` and `/api/nn/status` expose
+  availability/reason/device/setup command.
+- `core/recover.py` — damaged/dotted DataMatrix recovery for all 48 ECC200 +
+  DMRE versions (`VERSIONS` keyed `(rows, cols)`: region size, EC codewords,
+  RS blocks; multi-region placement ported from zxing). Multi-block RS
+  deinterleave/correct, `_rs_encode` for synthetic tests, `_rs_decode` supports
+  errors+erasures (`ec_used = 2*errors + erasures <= ec_cw`). `decode_grid`
+  accepts cells `0/1/2` (light/dark/unknown), tries 8 orientations and rejects
+  wrong orientations via `fixed_pattern_score` (>=0.65; prevents rotated grids
+  from decoding garbage with many erasures). Unknown cells are erasures, not
+  brute-forced bits. Result carries `errors_corrected`, `erasures`, `ec_used`,
+  `ec_capacity`, `uec_pct`, `recovery_ok` (production gate
+  `RECOVERY_MIN_UEC_PCT=37`, ISO grade C). Uses zxing `version=` templates for
+  canonical grids; dotted lattice fit reports `(cols, rows)` separately and
+  supports rectangular symbols (12x26/16x36/16x48/etc.).
+- `core/grade.py` - parameter grades 0-4, overall = minimum of graded
+  (`Param.counted=True`) parameters. ISO parameters counted: decode, symbol
+  contrast (`70/55/40/20`), modulation (`50/40/30/20`, min adjacent edge
+  contrast / SC), fixed-pattern L/timing, axial non-uniformity, grid
+  non-uniformity (timing-boundary deviation from a fitted straight grid), UEC
+  (`62/50/37/25`). Diagnostics `counted=False`, shown but excluded from overall
+  grade: reflectance margin, illumination MAD, print growth X/Y, quiet zone.
+  `grade_symbol(..., expected_grid=dec.barcode_grid)` uses zxing's canonical
+  module values to classify light/dark for contrast/modulation; no `SC-20`
+  UEC fallback (unknown UEC grades 0). Parameter names are exact Russian
+  strings that `problem_regions`, UI and PDF match; renaming silently breaks
+  them. Axial non-uniformity compares physical **module pitch** along X/Y, never
+  row/column counts. Values use Russian decimal comma; print growth is signed
+  (`+2,0 мкм; +2,0%`), quiet zone `2,8 мод.`. `SCALES` holds the **actual**
+  4/3/2/1 thresholds; use `tools/evaluate_grades.py` before changing them.
+  `verifier.is_good` treats decoded `min_grade > 1.5` as good — Chestny Znak
+  threshold, so grade 2,0 passes; never call 2,0 a failure in UI/help/tips.
+- `gs1.py` + `gs1_ai_data.py` — full GS1 Application Identifier syntax from
+  `ref.gs1.org/ai/GS1_Application_Identifiers.jsonld` (generated static table:
+  fixed/variable length, separator flag, regex, check-digit/date components,
+  requires/excludes; regenerate data file rather than hand-editing). Parses
+  raw bytes or HRI; FNC1/GS separator authoritative; fixed-length fields take
+  exact width; warning if a separator-required fixed field is followed without
+  FNC1. `validate()` returns Russian warnings: unknown AI, length/format,
+  check digits (GTIN/SSCC/GSRN/GDTI/ITIP...), dates/time (`yymmd0`, `yymmdd`,
+  `yyyymmdd`, `hhmm`), expiry 15/16/17, missing separator, incompatible and
+  required AI combinations. `is_gs1()` is now only a fallback heuristic;
+  `verifier` classifies GS1 by leading FNC1 from `core/specials.py` codewords
+  or AIM `]d2`, so a plain DataMatrix starting with a valid GTIN stays plain.
+  `Element.display_value()` renders dates `ДД.ММ.ГГГГ` (DD=00 -> last day),
+  `display_label()` avoids duplicates, `format_gs1_date()` is shared with
+  expiry checks.
 - `uip.py` — party-accounting (УИП) parser. A УИП is a plain 20–32 digit
   string `GTIN(14) + YYMMDD(6) + batch(≤12)`, so it is **not** AI-formatted
   GS1 (usually `is_gs1` returns False and it stays a plain DataMatrix).
@@ -214,13 +262,23 @@ in git, so still verify decode/geometry changes manually against
   with normalized data, 400/404/502 on error; normalized result cached in
   `CRPT_CACHE` for 60 s, max 100 entries), `/api/version`. Removed on
   purpose: `/api/history*`,
-  `/api/result/<id>`, `/api/reanalyze`.
+  `/api/result/<id>`, `/api/reanalyze`; `GET /api/nn/status` reports the optional
+  neural locator status (no torch download/install over HTTP).
   `/api/analyze` accepts an optional `um_per_px` form field (comma or dot,
   must be > 0; invalid values return 400) and stores calibration fields in the
-  payload; the calibration input is persisted in `localStorage`. `/api/recover`
-  accepts multipart `image` (optional `size`, `x/y/w/h`) for automatic dotted
-  recovery, or JSON `{size, cells}` to re-check an edited `0/1/2` matrix; it
-  returns `{ok, size, cells, content, content_raw, errors_corrected, ...}`.
+  payload; the calibration input is persisted in `localStorage`.
+  `/api/analyze_stream` is the web-UI variant: same validation, NDJSON stream
+  of `{type:"stage", stage, label, detail, fraction, eta, elapsed_ms}` lines
+  followed by `{type:"result", payload}` (or `{type:"error"}`); the worker
+  thread holds the image only in memory for that request (no history),
+  `ANALYZE_LOCK` is still honoured and emits a `queue` stage if busy.
+  `/api/analyze` remains plain JSON for automation/tests. `/api/recover`
+  accepts multipart `image` (optional `size` as integer or `12x26`,
+  `x/y/w/h`) for automatic dotted recovery, or JSON `{size, cells}` to
+  re-check an edited `0/1/2` matrix; it returns `{ok, size, rows, cols, cells,
+  content, content_raw, errors_corrected, erasures, ec_used, ec_capacity,
+  uec_pct, recovery_ok, ...}` (raw/data codewords stripped by
+  `_recover_payload`).
   `analyze_all` runs under `ANALYZE_LOCK` (one at a time). The UI has a HRI copy button and
   chips built with `textContent` (never innerHTML for barcode data). Upload cap
   is 25 MB (`MAX_CONTENT_LENGTH`); a 413
@@ -234,8 +292,11 @@ in git, so still verify decode/geometry changes manually against
   second captures); tabs are wired by `data-tab`. Scene navigation: drag to
   pan, wheel to zoom at the cursor, Reset view, and fullscreen on the `.scene`
   card (`state.panX/panY` drive both drawImage and the overlay mapping).
-  `analyze` uses XHR for a real upload percentage, then an indeterminate bar;
-  `PROCESS_TIPS` is a list of `{kind, label, text}` entries (`site`/`cz`/`fact`)
+  `analyze` POSTs to `api/analyze_stream`: XHR upload progress maps to 0–20%,
+  then `xhr.onprogress` parses NDJSON lines, renders the real stage list
+  (completed durations, active stage elapsed, `eta` hint), and handles the
+  final `result` payload or a plain JSON error; there is no indeterminate
+  progress bar. `PROCESS_TIPS` is a list of `{kind, label, text}` entries (`site`/`cz`/`fact`)
   rotated every 5 s with a colored badge — site capabilities, Честный Знак
   info and DataMatrix facts; the drop zone also shows four `dropfeats`
   capability chips. The Товар tab has a `<details>`
@@ -250,27 +311,32 @@ in git, so still verify decode/geometry changes manually against
   `#uipinfo`: three coloured blocks and coloured spans in `#contentdisplay`
   (GTIN `#6495ED`, date `#FABB1C`, party `#E06C9F`, the hues of the
   party-management project); with the toggle on and no match it shows a
-  format hint instead. Key-parameter bars are colour-coded (3–4 green,
-  2 yellow/«допустимо», 0–1 red, no data grey) and carry a legend. On wide
-  screens the page is
-  `100vh` with no body scroll; the health/diag cards scroll internally. At
-  <=1400px it becomes a single scrolling column on purpose; the dialog uses
-  `result.module_px_x`. The «🩹 Восстановить код» button opens
+  format hint instead. Key-parameter bars show ISO graded parameters
+  (contrast, modulation, grid non-uniformity, UEC), are colour-coded (3–4
+  green, 2 yellow/«допустимо», 0–1 red, no data grey) and carry a legend.
+  UI/JavaScript filters `p.counted !== false` for worst-reason and defects;
+  diagnostic parameters remain in the report as «Справочно». On wide screens
+  the page is `100vh` with no body scroll; the health/diag cards scroll
+  internally. At <=1400px it becomes a single scrolling column on purpose;
+  the dialog uses `result.module_px_x`. The «🩹 Восстановить код» button opens
   `#recoverdialog`: it posts the current `state.lastFile` to `/api/recover`,
-  renders the returned grid as clickable `.reccell` (dark/light/unknown),
-  re-checks edits as JSON, and offers copy raw/HRI. Editing a cell invalidates
+  renders the returned grid as clickable `.reccell` (dark/light/unknown,
+  columns from `cells[0].length` so rectangular grids work), re-checks edits
+  as JSON, shows UEC/erasure status and warns «ниже порога 37%» when
+  `recovery_ok` is false, and offers copy raw/HRI. Editing a cell invalidates
   the displayed result; `recoverState` resets when a different file is loaded.
 - `report.py` — `build_pdf` is used by the web service; it prints calibration
   (red warning + disclaimer), separates «Чтение: OK» from the quality verdict,
-  adds the `Шкала 4/3/2/1` column, shows `res.symbology`, renders the GS1 table
-  as AI/element/display value/description, adds a «Партионный учёт (УИП)»
+  adds the `Шкала 4/3/2/1` column, marks non-ISO diagnostic rows «Справочно»,
+  shows `res.symbology`, renders the GS1 table as
+  AI/element/display value/description, adds a «Партионный учёт (УИП)»
   line when `res.uip` exists, optionally adds a «Сведения о товаре
   (Честный знак)» table when `crpt_info` is passed, and `build_history_pdf`
   builds the history export with read/GS1/quality columns.
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.68`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.73`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.
@@ -281,7 +347,10 @@ edit, **minor** after a session with >30 user requests, **major** after >300.
 `dist/DataMatrixVerifier.exe` (CLI/web in one). The spec bundles `webui/` and
 `favicon.ico`, excludes torch/tkinter; `build/` and `dist/` are gitignored.
 Releases are published with `gh release create v<version>` attaching the exe;
-the tag must match `version.py`. Docker builds the web service only.
+the tag must match `version.py`. Also attach `models/dm_corners.pth` (release
+asset used by `--nn-setup` on user machines) and
+`tools/setup_nn_release.bat` (rename to `NN-Setup.bat` next to exe). Docker
+builds the web service only.
 `deploy/docker-compose.yml` runs the server container `dm-verification` from
 image `datamatrix-verification:latest`, publishing `8501:8501` on the default
 bridge network to match the existing deployment (Caddy proxies to host port

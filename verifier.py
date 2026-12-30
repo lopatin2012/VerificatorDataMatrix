@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from core import decode, detect, grade, specials
+from core import decode, detect, grade, recover, specials
 from gs1 import is_gs1, parse, validate
 from uip import parse_uip
 
@@ -113,22 +113,44 @@ def analyze(img, um_per_px=None):
     return res
 
 
-def analyze_all(img, um_per_px=None):
+def _emit_progress(progress, stage, label, detail="", fraction=None, eta=None):
+    if not progress:
+        return
+    try:
+        progress({"stage": stage, "label": label, "detail": detail,
+                  "fraction": fraction, "eta": eta})
+    except Exception:
+        pass
+
+
+def analyze_all(img, um_per_px=None, progress=None):
     """Analyze ALL DataMatrix codes found in one image.
 
     Returns a list of Result, one per detected symbol (deduplicated by
     position), sorted so the BEST reading comes first (highest grade,
     decoded before undecoded). Each Result grades its own symbol; undecoded
     symbols are included with validation="FAIL".
+
+    ``progress`` is an optional callback receiving
+    ``{stage, label, detail, fraction, eta}`` events for the streaming UI.
     """
     value, is_default = _calibration(um_per_px)
+    _emit_progress(progress, "prepare", "Подготовка изображения",
+                   "проверка калибровки", 0.02, 0.1)
     results = []
-    for dec in decode.decode_all(img):
+    decs = decode.decode_all(img, progress=progress)
+    _emit_progress(progress, "grading",
+                   "Оценка качества ISO 15415 и разбор GS1",
+                   f"найдено кодов: {len(decs)}" if decs else "код не найден",
+                   0.92, max(0.2, 0.15 * len(decs)))
+    for dec in decs:
         res = _analyze_one(img, dec, value, is_default)
         if res is not None:
             results.append(res)
     results.sort(key=lambda r: ((r.min_grade if r.min_grade is not None else 0.0),
                                 r.validation == "OK"), reverse=True)
+    _emit_progress(progress, "done", "Готово",
+                   f"результатов: {len(results)}", 1.0, 0.0)
     return results
 
 
@@ -178,7 +200,17 @@ def _analyze_one(img, dec, um_per_px, calibration_default):
         raw = dec.bytes if dec.bytes else (dec.text or "")
         elements = parse(raw)
         symid = getattr(dec, "symbology_id", "") or ""
-        if is_gs1(raw, elements) or symid.startswith(("]d2", "]d5")):
+        leading = (res.content_specials or {}).get("leading") \
+            if isinstance(res.content_specials, dict) else None
+        if symid.startswith("]d2") or leading == "FNC1":
+            is_gs1_code = True
+        elif isinstance(res.content_specials, dict) or symid.startswith("]d1"):
+            # Codeword / AIM information is available and says this is a
+            # plain DataMatrix (even if its payload starts with a valid GTIN).
+            is_gs1_code = False
+        else:
+            is_gs1_code = is_gs1(raw, elements)
+        if is_gs1_code:
             res.symbology = "GS1 DataMatrix"
             res.elements = elements
             res.gs1_warnings = validate(elements)
@@ -189,8 +221,17 @@ def _analyze_one(img, dec, um_per_px, calibration_default):
             res.elements = []
             res.gs1_warnings = []
 
-    params = grade.grade_symbol(sym, decoded=dec.ok,
-                                uec=getattr(dec, "uec", None))
+    uec = getattr(dec, "uec", None)
+    if dec.ok and uec is None:
+        try:
+            est = recover.estimate_uec(sym.grid)
+            if est is not None:
+                uec = est[0]
+        except Exception:
+            uec = None
+    params = grade.grade_symbol(
+        sym, decoded=dec.ok, uec=uec,
+        expected_grid=getattr(dec, "barcode_grid", None))
     res.params = params
 
     # Physical module pitch per axis (sym.module_px_* is in source pixels;
@@ -322,7 +363,8 @@ def to_dict(res):
         "params": [
             {"name": p.name, "value": p.value, "grade": p.grade,
              "display": p.display, "scale": p.scale,
-             "passed": p.passed, "level": p.level}
+             "passed": p.passed, "level": p.level,
+             "counted": getattr(p, "counted", True)}
             for p in res.params
         ],
         "elements": [

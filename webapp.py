@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import os
+import queue
 import tempfile
 import threading
 import time
@@ -14,7 +15,8 @@ import uuid
 
 import cv2
 import numpy as np
-from flask import (Flask, jsonify, request, send_file, send_from_directory)
+from flask import (Flask, Response, jsonify, request, send_file,
+                   send_from_directory, stream_with_context)
 from PIL import Image
 
 import crpt
@@ -70,6 +72,12 @@ def index():
 @app.get("/api/version")
 def api_version():
     return jsonify({"version": VERSION})
+
+
+@app.get("/api/nn/status")
+def api_nn_status():
+    from core import nn_locator
+    return jsonify(nn_locator.status())
 
 
 @app.get("/favicon.ico")
@@ -149,6 +157,65 @@ def api_analyze():
     return jsonify(payload)
 
 
+@app.post("/api/analyze_stream")
+def api_analyze_stream():
+    """NDJSON stream: real analysis stages, then the same payload as /api/analyze."""
+    f = request.files.get("image")
+    if f is None:
+        return jsonify({"error": "Изображение не получено"}), 400
+    img = _decode_image(f.read())
+    if img is None or img.size == 0:
+        return jsonify({"error": "Не удалось прочитать изображение"}), 400
+    um, error = _parse_calibration(request.form.get("um_per_px"))
+    if error:
+        return jsonify({"error": error}), 400
+
+    def generate():
+        events = queue.Queue()
+        started = time.monotonic()
+
+        def emit(ev):
+            item = dict(ev)
+            item["type"] = "stage"
+            item["elapsed_ms"] = round((time.monotonic() - started) * 1000.0, 1)
+            events.put(item)
+
+        def worker():
+            try:
+                if ANALYZE_LOCK.locked():
+                    emit({"stage": "queue",
+                          "label": "Ожидание другого анализа",
+                          "detail": "предыдущий кадр ещё обрабатывается",
+                          "fraction": 0.0, "eta": None})
+                with ANALYZE_LOCK:
+                    results = analyze_all(img, um_per_px=um, progress=emit)
+                if not results:
+                    payload = {"error": "Код не найден",
+                               "image": _image_data_url(img)}
+                else:
+                    payload = _payload_for_results(img, results)
+                payload["analysis_elapsed_ms"] = round(
+                    (time.monotonic() - started) * 1000.0, 1)
+                events.put({"type": "result", "payload": payload})
+            except Exception as exc:
+                events.put({"type": "error", "error": f"Ошибка анализа: {exc}"})
+            finally:
+                events.put(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+        while True:
+            item = events.get()
+            if item is None:
+                break
+            yield json.dumps(item, ensure_ascii=False) + "\n"
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.post("/api/crpt")
 def api_crpt():
     """Explicit, opt-in product lookup in Chestny Znak (no auth)."""
@@ -208,6 +275,7 @@ def _recover_payload(res):
     if isinstance(raw, (bytes, bytearray)):
         out["content_raw"] = bytes(raw).decode("latin-1")
     out.pop("codewords", None)
+    out.pop("data_codewords", None)
     if out.get("ok"):
         out.setdefault("content", "")
         if out.get("symbology") == "GS1 DataMatrix":
@@ -247,8 +315,8 @@ def api_recover():
             crop = None
     size_hint = None
     raw_size = (request.form.get("size") or "").strip()
-    if raw_size.isdigit():
-        size_hint = int(raw_size)
+    if raw_size:
+        size_hint = raw_size
     try:
         with ANALYZE_LOCK:
             res = recover_image(img, crop=crop, size_hint=size_hint)

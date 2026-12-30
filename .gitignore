@@ -31,5 +31,10 @@ test_image_codes/
 training/
 models/
 
+# Local optional neural-network setup (venv/config/sidecar next to exe)
+nn_config.json
+.nn-venv/
+.nn-sidecar/
+
 # Reference PDFs — kept locally, never committed
 docs/

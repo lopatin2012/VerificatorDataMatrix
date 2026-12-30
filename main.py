@@ -71,6 +71,9 @@ def print_report(res, path, index=None, total=None):
         print("  ВНИМАНИЕ:", warning)
     print("-" * 60)
     for p in res.params:
+        if not getattr(p, "counted", True):
+            print(f"  [INFO] {p.name}: {p.display} (справочно)")
+            continue
         mark = "OK  " if p.level == "ok" else ("WARN" if p.level == "warn" else "FAIL")
         print(f"  [{mark}] {p.name}: {p.display}")
     print("-" * 60)
@@ -220,7 +223,32 @@ def main():
     ap.add_argument("--um-per-px", type=_positive_float, default=None,
                     help=f"calibration, microns per pixel "
                          f"(default: {DEFAULT_UM_PER_PX:g}, marked as approximate)")
+    ap.add_argument("--nn-status", action="store_true",
+                    help="show neural-network locator status and setup command")
+    ap.add_argument("--nn-setup", action="store_true",
+                    help="install/configure the optional neural-network "
+                         "locator locally (torch/torchvision + model)")
+    ap.add_argument("--nn-cpu", action="store_true",
+                    help="with --nn-setup: install CPU PyTorch even if a GPU "
+                         "is detected")
+    ap.add_argument("--nn-cuda", default="cu128", metavar="TAG",
+                    help="with --nn-setup: PyTorch CUDA wheel tag or index URL "
+                         "(default: cu128)")
+    ap.add_argument("--nn-with-training", action="store_true",
+                    help="with --nn-setup: also install training dependencies")
+    ap.add_argument("--nn-dry-run", action="store_true",
+                    help="with --nn-setup: only show the install plan")
     args = ap.parse_args()
+
+    if args.nn_status:
+        from core import nn_setup
+        print(nn_setup.status_text())
+        return 0
+    if args.nn_setup:
+        from core import nn_setup
+        return nn_setup.run_setup(
+            force_cpu=args.nn_cpu, cuda_index=args.nn_cuda,
+            with_training=args.nn_with_training, dry_run=args.nn_dry_run)
 
     if args.json and not (args.file or args.dir):
         ap.error("--json requires --file or --dir")

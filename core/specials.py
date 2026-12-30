@@ -93,15 +93,13 @@ def _orientations(grid):
         yield r.T
 
 
-def _from_grid(grid, ec_cw, data_cw, raw_bytes):
+def _from_grid(grid, raw_bytes):
     for g in _orientations(grid):
-        cw, coords = recover._parse_symbol(g)
-        if cw is None:
-            continue
-        corrected, _errors = recover._rs_correct(cw, ec_cw)
+        corrected = recover.decode_grid_data(np.asarray(g, dtype=bool))
         if corrected is None:
             continue
-        result = specials_from_codewords(corrected[:data_cw], raw_bytes)
+        _raw, data_cw, _stats = corrected
+        result = specials_from_codewords(data_cw, raw_bytes)
         if result is not None:
             return result
     return None
@@ -124,28 +122,23 @@ def specials_from_grid(grid, raw_bytes):
     if grid is None:
         return None
     g = np.asarray(grid, dtype=bool)
-    if g.ndim != 2 or g.shape[0] != g.shape[1]:
+    if g.ndim != 2 or tuple(g.shape) not in recover.VERSIONS:
         return None
-    rows = g.shape[0]
-    if rows not in recover.VERSIONS:
-        return None
-    _region, data_cw, ec_cw = recover.VERSIONS[rows]
-    return _from_grid(g, ec_cw, data_cw, raw_bytes)
+    return _from_grid(g, raw_bytes)
 
 
 def specials_from_symbol(gray, quad, sym, raw_bytes):
     """Extract leading/separator special characters for a decoded symbol.
 
-    Works for square ECC200 sizes in ``recover.VERSIONS``; returns None when
-    the size is unsupported or the codewords cannot be read/reproduced.
+    Works for ECC200 sizes in ``recover.VERSIONS``; returns None when the size
+    is unsupported or the codewords cannot be read/reproduced.
     """
     if sym is None or getattr(sym, "grid", None) is None:
         return None
     rows, cols = sym.grid.shape
-    if rows != cols or rows not in recover.VERSIONS:
+    if (rows, cols) not in recover.VERSIONS:
         return None
-    _region, data_cw, ec_cw = recover.VERSIONS[rows]
-    result = _from_grid(sym.grid, ec_cw, data_cw, raw_bytes)
+    result = _from_grid(sym.grid, raw_bytes)
     if result is not None:
         return result
     if gray is None or quad is None:
@@ -156,7 +149,7 @@ def specials_from_symbol(gray, quad, sym, raw_bytes):
                                  known_size=size)
         if s2 is None or s2.grid is None:
             continue
-        result = _from_grid(s2.grid, ec_cw, data_cw, raw_bytes)
+        result = _from_grid(s2.grid, raw_bytes)
         if result is not None:
             return result
     return None
