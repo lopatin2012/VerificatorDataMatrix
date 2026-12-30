@@ -158,8 +158,10 @@ docker run --rm -p 8501:8501 dm-verifier
 
 Серверный compose для работы за существующим Caddy лежит в
 [deploy/docker-compose.yml](deploy/docker-compose.yml): контейнер
-`datamatrix` подключается к внешней сети Caddy и слушает `8501`.
-Подробности — в [deploy/README.md](deploy/README.md).
+`datamatrix` подключается к внешней сети Caddy и слушает `8501`. После
+зелёного CI на `master` сервер обновляется автоматически (workflow `Deploy`,
+`.github/workflows/deploy.yml`); подробности и ручной запуск — в
+[deploy/README.md](deploy/README.md).
 
 ## Сборка (один exe для пользователя)
 

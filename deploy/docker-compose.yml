@@ -1,42 +1,39 @@
 # Deployment for the DataMatrix web service.
 #
-# Matches the existing server container `dm-verification`
-# (image `datamatrix-verification:latest`, published port 8501:8501 on the
-# default bridge network), so Caddy can keep proxying to the host port 8501.
+# The container is exposed only on the internal port 8501 and joins the
+# existing Caddy network (default: deploy_default), so Caddy reaches it as
+# `datamatrix:8501`.
 #
 #   docker compose up -d --build
 #
-# The repository is bind-mounted into /app, so after `git pull` a plain
-# `docker compose restart` picks up code and webui changes without a rebuild.
-# Rebuild (`docker compose up -d --build`) only when requirements.txt or the
-# Dockerfile changes.
+# The repository is bind-mounted into /app, so after `git pull` a container
+# recreate picks up code and webui changes without a rebuild. Rebuild
+# (`--build`) only when requirements.txt, requirements-ml.txt or the Dockerfile
+# changes.
 #
-# IMPORTANT: `docker compose restart` neither re-reads this file nor adds new
-# volumes to an existing container. A container created before the bind mount
-# below was added keeps its old image content until it is recreated ONCE:
-#   docker rm -f dm-verification
-#   docker compose up -d --build
-# After that, `git pull` + `docker compose restart` works for every update.
+# Server deployments are automated by .github/workflows/deploy.yml: after CI
+# succeeds on master it pulls the commit, recreates the container, checks
+# /api/version and rolls back on failure. Set WEB_NETWORK if the Caddy project
+# uses another network.
 name: datamatrix
 
 services:
   datamatrix:
     build:
       context: ..
-    image: datamatrix-verification:latest
-    container_name: dm-verification
+    image: datamatrix-verifier:latest
     restart: unless-stopped
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ..:/app:ro
-    ports:
-      - "8501:8501"
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
+    expose:
+      - "8501"
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/api/version', timeout=3)"]
@@ -44,3 +41,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    networks:
+      - web
+
+networks:
+  web:
+    external: true
+    name: ${WEB_NETWORK:-deploy_default}

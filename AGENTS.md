@@ -338,7 +338,7 @@ after installing `libgl1`/`libglib2.0-0`.
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.74`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.75`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.
@@ -353,17 +353,23 @@ the tag must match `version.py`. Also attach `models/dm_corners.pth` (release
 asset used by `--nn-setup` on user machines) and
 `tools/setup_nn_release.bat` (rename to `NN-Setup.bat` next to exe). Docker
 builds the web service only.
-`deploy/docker-compose.yml` runs the server container `dm-verification` from
-image `datamatrix-verification:latest`, publishing `8501:8501` on the default
-bridge network to match the existing deployment (Caddy proxies to host port
-8501). The Dockerfile installs `fonts-dejavu-core` so Cyrillic PDF reports work
-on Linux (Windows fonts are tried first). Compose bind-mounts the repo as
-`..:/app:ro` so `git pull` + `docker compose restart` picks up code;
-`restart` never adds the mount to a pre-existing container created outside
-this compose file (e.g. Portainer/hand-made `dm-verification`), so remove it
-once with `docker rm -f dm-verification` and run `docker compose up -d
---build`. Verify with `docker inspect` mounts or `docker exec dm-verification
-cat /app/version.py`.
+`deploy/docker-compose.yml` runs the server container `datamatrix-datamatrix-1`
+(service `datamatrix`) from image `datamatrix-verifier:latest`, joined to the
+external Caddy network `${WEB_NETWORK:-deploy_default}` and exposing port 8501
+internally; Caddy proxies to `datamatrix:8501`. On the server the repo lives in
+`/opt/datamatrix` and is bind-mounted as `..:/app:ro`, so a container recreate
+picks up code without a rebuild (rebuild only when `requirements*.txt`,
+`Dockerfile` or `.dockerignore` change). The Dockerfile installs
+`fonts-dejavu-core` so Cyrillic PDF reports work on Linux (Windows fonts are
+tried first).
+
+Server deployment is automated by `.github/workflows/deploy.yml`: after `CI`
+succeeds on `master` (or via manual `workflow_dispatch`) it SSHes to
+`PUBLIC_HOST`, requires a clean tree, fast-forwards `/opt/datamatrix` to
+`origin/master`, recreates/rebuilds the container, waits for `healthy`,
+compares `https://etiketron.ru/api/version` with `version.py` and rolls back on
+failure. Repo secrets: `DEPLOY_SSH_KEY_B64`, `PUBLIC_HOST`, optional
+`DEPLOY_USER` (default `root`). See `deploy/README.md` for manual commands.
 
 ## Known gaps
 
