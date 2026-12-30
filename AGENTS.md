@@ -83,8 +83,8 @@ placement/RS parity) rather than relying on external datasets: GS1 full-AI
 parsing/validation, UIP party-account parsing, CRPT normalization, solid/
 dotted/inverted decode, geometry/grading, UEC thresholds, RS error+erasure
 recovery, all 48 ECC200/DMRE versions, rectangular dotted recovery,
-non-date/optional-date/range-requires GS1 cases, progress-stage events and
-optional NN setup/status planning (86 checks). It asserts source-micron dimensions, rectangular 12x26 aspect,
+non-date/optional-date/range-requires GS1 cases, progress-stage events, PDF
+table wrapping and optional NN setup/status planning (87 checks). It asserts source-micron dimensions, rectangular 12x26 aspect,
 default calibration warning, decimal comma, separate read/GS1/quality and
 threshold scales, dates/expiry/HRI, and that a plain DataMatrix starting with
 a valid GTIN stays plain. Real images are not in git, so still verify
@@ -328,6 +328,8 @@ after installing `libgl1`/`libglib2.0-0`.
 - `report.py` — `build_pdf` is used by the web service; it prints calibration
   (red warning + disclaimer), separates «Чтение: OK» from the quality verdict,
   adds the `Шкала 4/3/2/1` column, marks non-ISO diagnostic rows «Справочно»,
+  wraps every parameter-table cell in `Paragraph` (long Russian names like
+  «Последовательность тактовых модулей» must not overlap the value column),
   shows `res.symbology`, renders the GS1 table as
   AI/element/display value/description, adds a «Партионный учёт (УИП)»
   line when `res.uip` exists, optionally adds a «Сведения о товаре
@@ -336,7 +338,7 @@ after installing `libgl1`/`libglib2.0-0`.
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.73`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.74`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.

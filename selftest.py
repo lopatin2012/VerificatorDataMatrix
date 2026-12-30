@@ -2,11 +2,15 @@
 
 Run with:  python main.py --selftest
 """
+import os
+import tempfile
+
 import cv2
 import numpy as np
 import zxingcpp
 
 import crpt
+from report import build_pdf
 from core.grade import _grade_contrast, _grade_modulation, _grade_unused_ec
 from core.recover import (VERSIONS, _grid_from_codewords, _parse_symbol,
                           _rs_decode, _rs_encode, decode_grid,
@@ -228,6 +232,23 @@ def _run_checks():
           f"content={uip_res.content!r} uip={uip_res.uip}")
     check("uip: party code is not misreported as GS1",
           uip_res.symbology == "DataMatrix", uip_res.symbology)
+
+    # --- PDF report builds with long parameter names (Paragraph wrapping) ---
+    pdf_img = cv2.cvtColor(_render_solid(mod, quiet=3), cv2.COLOR_GRAY2BGR)
+    pdf_res = analyze(pdf_img)
+    pdf_path = os.path.join(tempfile.gettempdir(), "dm_selftest_report.pdf")
+    try:
+        build_pdf(pdf_res, pdf_img, pdf_path)
+        with open(pdf_path, "rb") as fpdf:
+            pdf_head = fpdf.read(5)
+        pdf_ok = pdf_head == b"%PDF-" and os.path.getsize(pdf_path) > 1000
+    finally:
+        try:
+            os.unlink(pdf_path)
+        except OSError:
+            pass
+    check("report: PDF builds with wrapped parameter table cells", pdf_ok,
+          str(pdf_head if 'pdf_head' in locals() else ""))
 
     # --- real progress events for the streaming UI ---
     prog = []

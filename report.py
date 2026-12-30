@@ -215,17 +215,35 @@ def build_pdf(res, frame_bgr, path, crpt_info=None):
 
     # Parameters table
     story.append(Paragraph("Параметры по ISO 15415", s_h))
-    header = [["Параметр", "Значение", "Статус", "Шкала 4/3/2/1"]]
+    p_cell = ParagraphStyle("paramcell", fontName=F, fontSize=8.5,
+                            leading=10.5)
+    p_head = ParagraphStyle("paramhead", fontName=FB, fontSize=8.5,
+                            leading=10.5, textColor=colors.white)
+    p_status = ParagraphStyle("paramstatus", fontName=F, fontSize=8.5,
+                              leading=10.5, alignment=TA_CENTER)
+    header = [[Paragraph("Параметр", p_head),
+               Paragraph("Значение", p_head),
+               Paragraph("Статус", p_head),
+               Paragraph("Шкала 4/3/2/1", p_head)]]
     rows = []
     for p in res.params:
         if getattr(p, "counted", True):
             status = "OK" if p.level == "ok" else (
                 "Предупреждение" if p.level == "warn" else "Ошибка")
+            color = ("#2e7d32" if p.level == "ok" else
+                     ("#b8860b" if p.level == "warn" else "#c62828"))
         else:
             status = "Справочно"
-        rows.append([p.name, p.display, status, p.scale])
+            color = "#546e7a"
+        rows.append([
+            Paragraph(_clean_para(str(p.name)), p_cell),
+            Paragraph(_clean_para(str(p.display)), p_cell),
+            Paragraph(f'<font color="{color}">{_clean_para(status)}</font>',
+                      p_status),
+            Paragraph(_clean_para(str(p.scale)), p_cell),
+        ])
     data = header + rows
-    pt = Table(data, colWidths=[58 * mm, 38 * mm, 28 * mm, 46 * mm],
+    pt = Table(data, colWidths=[64 * mm, 36 * mm, 26 * mm, 44 * mm],
                repeatRows=1)
     style = [
         ("FONTNAME", (0, 0), (-1, 0), FB),
@@ -234,6 +252,7 @@ def build_pdf(res, frame_bgr, path, crpt_info=None):
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1a237e")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("ALIGN", (2, 0), (3, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#b0bec5")),
@@ -242,14 +261,6 @@ def build_pdf(res, frame_bgr, path, crpt_info=None):
     for i in range(1, len(data)):
         if i % 2 == 0:
             style.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#f3f5f9")))
-    for i, p in enumerate(res.params, start=1):
-        if not getattr(p, "counted", True):
-            c = colors.HexColor("#546e7a")
-        else:
-            c = colors.HexColor("#2e7d32") if p.level == "ok" else (
-                colors.HexColor("#b8860b") if p.level == "warn"
-                else colors.HexColor("#c62828"))
-        style.append(("TEXTCOLOR", (2, i), (2, i), c))
     pt.setStyle(TableStyle(style))
     story.append(pt)
     story.append(Paragraph(
