@@ -24,7 +24,10 @@ workflow `Deploy` (`.github/workflows/deploy.yml`). Он заходит по SSH
 
 Ручной запуск/повтор: GitHub → Actions → `Deploy` → `Run workflow`.
 Нужные секреты репозитория: `DEPLOY_SSH_KEY_B64` (приватный SSH-ключ в base64),
-`PUBLIC_HOST` (176.12.71.105), опционально `DEPLOY_USER` (по умолчанию `root`).
+`PUBLIC_HOST` (адрес сервера), опционально `DEPLOY_USER` (по умолчанию `root`).
+Секреты хранятся в GitHub Secrets и не видны в публичном репозитории; deploy-
+workflow запускается только для push в `master` этого репозитория (не для
+PR/форков) или вручную через `workflow_dispatch`.
 
 ## Ручной запуск и проверка
 
