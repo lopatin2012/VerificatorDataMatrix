@@ -59,37 +59,41 @@
         </div>
       </div>
       <div class="controls">
-        <div class="controlgroup" role="group" aria-label="Масштаб">
-          <button class="iconbtn" id="zoomout" type="button" title="Уменьшить">−</button>
-          <button class="iconbtn" id="zoomin" type="button" title="Увеличить">+</button>
+        <div class="controls-row">
+          <div class="controlgroup" role="group" aria-label="Масштаб">
+            <button class="iconbtn" id="zoomout" type="button" title="Уменьшить">−</button>
+            <button class="iconbtn" id="zoomin" type="button" title="Увеличить">+</button>
+          </div>
+          <button class="btn ghost small" id="rotate" type="button">⟳ Повернуть</button>
+          <button class="btn ghost small" id="resetview" type="button"
+                  title="Сбросить зум, панораму и поворот">Сбросить вид</button>
+          <button class="btn ghost small" id="fullscreen" type="button">⛶ На весь экран</button>
+          <button class="btn ghost small" id="cambtn" type="button">📷 Камера</button>
+          <button class="btn ghost small" id="recoverbtn" type="button"
+                  title="Восстановить повреждённый или точечный DataMatrix">🩹 Восстановить код</button>
         </div>
-        <button class="btn ghost small" id="rotate" type="button">⟳ Повернуть</button>
-        <button class="btn ghost small" id="resetview" type="button"
-                title="Сбросить зум, панораму и поворот">Сбросить вид</button>
-        <button class="btn ghost small" id="fullscreen" type="button">⛶ На весь экран</button>
-        <button class="btn ghost small" id="cambtn" type="button">📷 Камера</button>
-        <button class="btn ghost small" id="recoverbtn" type="button"
-                title="Восстановить повреждённый или точечный DataMatrix">🩹 Восстановить код</button>
-        <label class="field">Канал
-          <select id="channel">
-            <option value="color">Цвет</option>
-            <option value="gray">Серый</option>
-            <option value="ir">ИК</option>
-          </select>
-        </label>
-        <label class="field">Калибровка
-          <span class="inputwrap">
-            <input id="umpp" type="text" inputmode="decimal"
-                   placeholder="10" autocomplete="off">
-            <span class="unit">мкм/px</span>
-          </span>
-        </label>
-        <button class="btn ghost small" id="calibbtn" type="button"
-                disabled title="Пересчитать калибровку по паспортному X-dim">
-          по X-dim
-        </button>
-        <label class="toggle"><input type="checkbox" id="overlaytoggle" checked> Подсветка</label>
-        <label class="toggle" title="Разбор кодов партионного учёта: GTIN + дата + партия"><input type="checkbox" id="uiptoggle"> Партионный учёт</label>
+        <div class="controls-row">
+          <label class="field">Канал
+            <select id="channel">
+              <option value="color">Цвет</option>
+              <option value="gray">Серый</option>
+              <option value="ir">ИК</option>
+            </select>
+          </label>
+          <label class="field">Калибровка
+            <span class="inputwrap">
+              <input id="umpp" type="text" inputmode="decimal"
+                     placeholder="10" autocomplete="off">
+              <span class="unit">мкм/px</span>
+            </span>
+          </label>
+          <button class="btn ghost small" id="calibbtn" type="button"
+                  disabled title="Пересчитать калибровку по паспортному X-dim">
+            по X-dim
+          </button>
+          <label class="toggle"><input type="checkbox" id="overlaytoggle" checked> Подсветка</label>
+          <label class="toggle" title="Разбор кодов партионного учёта: GTIN + дата + партия"><input type="checkbox" id="uiptoggle"> Партионный учёт</label>
+        </div>
       </div>
     </section>
 
@@ -104,11 +108,16 @@
             <div id="verdict" class="verdict muted">—</div>
           </div>
         </div>
-        <svg id="gauge" viewBox="0 0 200 132" width="210" aria-hidden="true"></svg>
+        <svg id="gauge" viewBox="0 0 200 126" width="200" height="126" aria-hidden="true"></svg>
         <div id="reason" class="reason muted">Загрузите изображение для проверки</div>
         <div class="keyparams">
           <div class="minih">Ключевые параметры</div>
           <div id="params"></div>
+          <div class="paramlegend">
+            <span><i class="pldot bad"></i>0–1 брак</span>
+            <span><i class="pldot warn"></i>2 допустимо</span>
+            <span><i class="pldot good"></i>3–4 хорошо</span>
+          </div>
         </div>
         <div class="metrics">
           <div class="minih">Измерение</div>
