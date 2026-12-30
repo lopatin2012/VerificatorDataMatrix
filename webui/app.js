@@ -24,6 +24,14 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+function setStatus(text, color) {
+  const el = $("validation");
+  el.textContent = text;
+  el.style.color = color;
+  el.className = "statuspill " +
+    (color === "#2e7d32" ? "ok" : (color === "#f9a825" ? "warn" : "bad"));
+}
+
 // Rotating hints shown while a photo is analyzed: what the site can do, how
 // Chestny Znak works, and DataMatrix facts. `kind` selects the badge style.
 const PROCESS_TIPS = [
@@ -164,9 +172,11 @@ function drawGauge(score, color, grade) {
   const g = $("gauge");
   const ns = "http://www.w3.org/2000/svg";
   g.innerHTML = "";
-  const cx = 100, cy = 112, r = 84;
+  const cx = 100, cy = 100, r = 76;
+  const start = 195, end = -15;
+  const sweep = end - start;
   const bg = document.createElementNS(ns, "polyline");
-  bg.setAttribute("points", computeArc(cx, cy, r, 210, -30, 60));
+  bg.setAttribute("points", computeArc(cx, cy, r, start, end, 60));
   bg.setAttribute("fill", "none");
   bg.setAttribute("stroke", "#e3e8ee");
   bg.setAttribute("stroke-width", "14");
@@ -175,7 +185,7 @@ function drawGauge(score, color, grade) {
 
   const frac = Math.max(0, Math.min(1, score / 100));
   const val = document.createElementNS(ns, "polyline");
-  val.setAttribute("points", computeArc(cx, cy, r, 210, 210 - 240 * frac, 60));
+  val.setAttribute("points", computeArc(cx, cy, r, start, start + sweep * frac, 60));
   val.setAttribute("fill", "none");
   val.setAttribute("stroke", color);
   val.setAttribute("stroke-width", "14");
@@ -184,7 +194,7 @@ function drawGauge(score, color, grade) {
 
   const ticks = document.createElementNS(ns, "g");
   for (let i = 0; i <= 10; i++) {
-    const a = (210 - 240 * i / 10) * Math.PI / 180;
+    const a = (start + sweep * i / 10) * Math.PI / 180;
     const x0 = cx + (r - 13) * Math.cos(a), y0 = cy - (r - 13) * Math.sin(a);
     const x1 = cx + (r - 4) * Math.cos(a), y1 = cy - (r - 4) * Math.sin(a);
     const line = document.createElementNS(ns, "line");
@@ -195,7 +205,7 @@ function drawGauge(score, color, grade) {
   }
   g.appendChild(ticks);
 
-  const a = (210 - 240 * frac) * Math.PI / 180;
+  const a = (start + sweep * frac) * Math.PI / 180;
   const needle = document.createElementNS(ns, "line");
   needle.setAttribute("x1", cx); needle.setAttribute("y1", cy);
   needle.setAttribute("x2", cx + (r - 20) * Math.cos(a));
@@ -435,6 +445,7 @@ function initEmptyState() {
 function renderEmpty(data) {
   const msg = data.error || "Код не найден";
   $("validation").textContent = msg;
+  $("validation").className = "statuspill bad";
   $("validation").style.color = "#c62828";
   $("score").textContent = "—";
   $("score").style.color = "#607d8b";
@@ -442,8 +453,10 @@ function renderEmpty(data) {
   $("grade").style.color = "#607d8b";
   drawGauge(0, "#cfd8dc");
   $("verdict").textContent = "БРАК";
+  $("verdict").className = "verdict bad";
   $("verdict").style.color = "#c62828";
   $("reason").textContent = msg;
+  $("reason").className = "reason bad";
   $("reason").style.color = "";
   ["msymb", "mdim", "maper", "mcal"].forEach((id) => {
     const el = $(id);
@@ -474,9 +487,16 @@ function renderParamsEmpty() {
     const row = document.createElement("div");
     row.className = "param";
     row.innerHTML = '<span class="pname">' + k + '</span>' +
-      '<span class="ptrack"></span><span class="pval">—</span>';
+      '<span class="ptrack"></span><span class="pval unknown">—</span>';
     wrap.appendChild(row);
   });
+}
+
+function paramClass(grade) {
+  if (grade == null || !Number.isFinite(Number(grade))) return "unknown";
+  if (grade >= 3) return "good";
+  if (grade >= 2) return "warn";
+  return "bad";
 }
 
 function renderCodeSelect() {
@@ -518,6 +538,8 @@ function renderResult(r) {
     val.textContent = "Чтение: " + (readOk ? "OK" : "ошибка") +
       " · GS1: " + gs1;
   }
+  val.className = "statuspill " + (!readOk ? "bad"
+    : (r.gs1_status === "warn" ? "warn" : "ok"));
   val.style.color = !readOk ? "#c62828"
     : (r.gs1_status === "warn" ? "#f9a825" : "#2e7d32");
 
@@ -532,6 +554,7 @@ function renderResult(r) {
   drawGauge(r.score, r.color);
 
   $("verdict").textContent = good ? "ГОДЕН" : "БРАК";
+  $("verdict").className = "verdict " + (good ? "ok" : "bad");
   $("verdict").style.color = good ? "#2e7d32" : "#c62828";
   const graded = (r.params || []).filter((p) => p.level);
   const worst = graded.length
@@ -540,9 +563,11 @@ function renderResult(r) {
   if (worst && worst.grade < 4) {
     $("reason").textContent = "Ограничивает: " + worst.name + " — " +
       worst.value + " (" + worst.grade + ")";
+    $("reason").className = "reason " + (worst.grade < 3 ? "bad" : "warn");
     $("reason").style.color = worst.grade < 3 ? "#b91c1c" : "#b45309";
   } else {
     $("reason").textContent = r.error || "Все параметры в норме";
+    $("reason").className = "reason " + (r.error ? "bad" : "ok");
     $("reason").style.color = "";
   }
   const num = (v) => v == null ? "—" : Number(v).toLocaleString("ru-RU",
@@ -585,16 +610,25 @@ function renderParams(data) {
     "Размерность печати X": "Размерность печати X",
     "Последовательность тактовых модулей": "Последовательность тактовых модулей",
   };
+  const labels = {
+    good: "хорошо", warn: "допустимо", bad: "брак", unknown: "нет данных",
+  };
   keys.forEach(k => {
     const p = (data.params || []).find(x => x.name === map[k]);
-    const grade = p ? p.grade : 0;
-    const color = grade >= 3 ? "#2e7d32" : (grade >= 2 ? "#fdd835" : "#c62828");
+    const has = p && p.grade != null;
+    const grade = has ? p.grade : null;
+    const cls = paramClass(grade);
+    const pct = has ? Math.max(0, Math.min(100, grade / 4 * 100)) : 0;
     const row = document.createElement("div");
     row.className = "param";
+    row.title = has
+      ? k + ": грейд " + grade + " из 4 — " + labels[cls]
+      : k + ": " + labels.unknown;
     row.innerHTML =
       '<span class="pname">' + k + '</span>' +
-      '<span class="ptrack"><span class="pfill" style="width:' + (grade / 4 * 100) + '%;background:' + color + '"></span></span>' +
-      '<span class="pval">' + grade + '</span>';
+      '<span class="ptrack"><span class="pfill ' + cls +
+      '" style="width:' + pct + '%"></span></span>' +
+      '<span class="pval ' + cls + '">' + (has ? grade : "—") + '</span>';
     wrap.appendChild(row);
   });
 }
@@ -676,6 +710,7 @@ function renderUip(data) {
   if (!box || !blocks || !meta) return false;
   blocks.innerHTML = "";
   meta.innerHTML = "";
+  box.classList.remove("uipinfo-empty");
   if (!uipEnabled()) {
     box.hidden = true;
     return false;
@@ -683,10 +718,11 @@ function renderUip(data) {
   const uip = data && data.uip;
   if (!uip) {
     if (data && data.content) {
+      box.classList.add("uipinfo-empty");
       const note = document.createElement("div");
       note.className = "uipempty";
-      note.textContent = "Код не похож на партионный: нужно 20–32 символа — " +
-        "GTIN(14) + дата ГГММДД(6) + партия (до 12).";
+      note.textContent = "Код не похож на УИП: нужен GTIN(14) + дата " +
+        "ГГММДД(6) + партия (до 12 символов).";
       meta.appendChild(note);
       box.hidden = false;
     } else {
@@ -1234,8 +1270,7 @@ function downloadBlob(blob, name) {
 
 function historyCsv() {
   if (!state.history.length) {
-    $("validation").textContent = "История пуста";
-    $("validation").style.color = "#c62828";
+    setStatus("История пуста", "#c62828");
     return;
   }
   const lines = [[
@@ -1270,8 +1305,7 @@ function historyTxt() {
       .replace(/[\r\n]+/g, " ");
   }).filter(Boolean);
   if (!lines.length) {
-    $("validation").textContent = "История пуста";
-    $("validation").style.color = "#c62828";
+    setStatus("История пуста", "#c62828");
     return;
   }
   downloadBlob(new Blob([lines.join("\r\n") + "\r\n"],
@@ -1280,8 +1314,7 @@ function historyTxt() {
 
 async function historyPdf() {
   if (!state.history.length) {
-    $("validation").textContent = "История пуста";
-    $("validation").style.color = "#c62828";
+    setStatus("История пуста", "#c62828");
     return;
   }
   try {
@@ -1293,14 +1326,12 @@ async function historyPdf() {
     if (!resp.ok) {
       let msg = "Ошибка PDF";
       try { msg = (await resp.json()).error || msg; } catch (e) { /* ignore */ }
-      $("validation").textContent = msg;
-      $("validation").style.color = "#c62828";
+      setStatus(msg, "#c62828");
       return;
     }
     downloadBlob(await resp.blob(), "history.pdf");
   } catch (e) {
-    $("validation").textContent = "Ошибка сети: " + e;
-    $("validation").style.color = "#c62828";
+    setStatus("Ошибка сети: " + e, "#c62828");
   }
 }
 
@@ -1353,8 +1384,7 @@ function analyze(file, options = {}) {
     state.crptInfo = null;
     state.crptCode = null;
   }
-  $("validation").textContent = "Анализ...";
-  $("validation").style.color = "#f9a825";
+  setStatus("Анализ...", "#f9a825");
   startProgress("Загрузка изображения...");
 
   const xhr = new XMLHttpRequest();
@@ -1370,9 +1400,8 @@ function analyze(file, options = {}) {
     let data = {};
     try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
     if (!data.image) {
-      $("validation").textContent =
-        data.error || ("Ошибка анализа (HTTP " + xhr.status + ")");
-      $("validation").style.color = "#c62828";
+      setStatus(data.error || ("Ошибка анализа (HTTP " + xhr.status + ")"),
+        "#c62828");
       return;
     }
     setImage(data.image);
@@ -1385,13 +1414,11 @@ function analyze(file, options = {}) {
   };
   xhr.onerror = () => {
     stopProgress();
-    $("validation").textContent = "Ошибка сети";
-    $("validation").style.color = "#c62828";
+    setStatus("Ошибка сети", "#c62828");
   };
   xhr.ontimeout = () => {
     stopProgress();
-    $("validation").textContent = "Превышено время анализа";
-    $("validation").style.color = "#c62828";
+    setStatus("Превышено время анализа", "#c62828");
   };
   xhr.send(fd);
 }
@@ -1452,8 +1479,7 @@ function wireCamera() {
           video: { facingMode: "environment" },
         });
       } catch (e) {
-        $("validation").textContent = "Камера недоступна: " + e.message;
-        $("validation").style.color = "#c62828";
+        setStatus("Камера недоступна: " + e.message, "#c62828");
         return;
       }
       video.srcObject = stream;
@@ -1465,8 +1491,7 @@ function wireCamera() {
     }
 
     if (!video.videoWidth || !video.videoHeight) {
-      $("validation").textContent = "Камера ещё не готова";
-      $("validation").style.color = "#f9a825";
+      setStatus("Камера ещё не готова", "#f9a825");
       return;
     }
     const canvas = document.createElement("canvas");
@@ -1514,8 +1539,7 @@ function wireCalibration() {
     if (value) {
       const parsed = Number(value.replace(",", "."));
       if (!isFinite(parsed) || parsed <= 0) {
-        $("validation").textContent = "Некорректная калибровка";
-        $("validation").style.color = "#c62828";
+        setStatus("Некорректная калибровка", "#c62828");
         return;
       }
     }
@@ -1764,14 +1788,12 @@ function wireControls() {
       if (!resp.ok) {
         let msg = "Ошибка PDF";
         try { msg = (await resp.json()).error || msg; } catch (err) { /* ignore */ }
-        $("validation").textContent = msg;
-        $("validation").style.color = "#c62828";
+        setStatus(msg, "#c62828");
         return;
       }
       downloadBlob(await resp.blob(), "verification.pdf");
     } catch (err) {
-      $("validation").textContent = "Ошибка сети: " + err;
-      $("validation").style.color = "#c62828";
+      setStatus("Ошибка сети: " + err, "#c62828");
     } finally {
       btn.disabled = false;
     }
@@ -1921,8 +1943,7 @@ function openRecoverDialog() {
   const dlg = $("recoverdialog");
   if (!dlg) return;
   if (!state.lastFile) {
-    $("validation").textContent = "Сначала загрузите изображение";
-    $("validation").style.color = "#c62828";
+    setStatus("Сначала загрузите изображение", "#c62828");
     return;
   }
   if (!dlg.open) dlg.showModal();

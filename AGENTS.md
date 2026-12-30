@@ -12,7 +12,7 @@ when user-facing behavior changes.
 ## Commands
 
 Always invoke the repo venv explicitly. Bare `python` is the system 3.14.5 with
-none of the app's deps; the README now says so too.
+none of the app's deps (README says the same).
 
 ```
 # smoke tests — the ONLY test suite (no pytest/unittest); CI runs this
@@ -250,9 +250,11 @@ in git, so still verify decode/geometry changes manually against
   `#uipinfo`: three coloured blocks and coloured spans in `#contentdisplay`
   (GTIN `#6495ED`, date `#FABB1C`, party `#E06C9F`, the hues of the
   party-management project); with the toggle on and no match it shows a
-  format hint instead. On wide screens the page is
+  format hint instead. Key-parameter bars are colour-coded (3–4 green,
+  2 yellow/«допустимо», 0–1 red, no data grey) and carry a legend. On wide
+  screens the page is
   `100vh` with no body scroll; the health/diag cards scroll internally. At
-  <=1300px it becomes a single scrolling column on purpose; the dialog uses
+  <=1400px it becomes a single scrolling column on purpose; the dialog uses
   `result.module_px_x`. The «🩹 Восстановить код» button opens
   `#recoverdialog`: it posts the current `state.lastFile` to `/api/recover`,
   renders the returned grid as clickable `.reccell` (dark/light/unknown),
@@ -268,7 +270,7 @@ in git, so still verify decode/geometry changes manually against
 
 ## Versioning
 
-`VERSION` in `version.py` (currently `1.0.65`) appears in the web header, CLI
+`VERSION` in `version.py` (currently `1.0.68`) appears in the web header, CLI
 `--version`, and PDF footer. Rules: bump **patch** after every `AGENTS.md`
 edit, **minor** after a session with >30 user requests, **major** after >300.
 `version.py` must be bumped alongside.
@@ -317,7 +319,6 @@ cat /app/version.py`.
 - Dotted/inverted decode runs only after normal decode fails, costs ~1 s per
   code (more when tiles run), and grades coarsely; product packs / dark
   backgrounds / strong perspective may still fail.
-- `webui/` is served statically, so never write generated artifacts there.
 
 ## Chestny Znak (ЧЗ) — opt-in product lookup
 
