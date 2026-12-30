@@ -1,8 +1,25 @@
 # DataMatrix Verifier
 
+[![CI](https://github.com/lopatin2012/VerificatorDataMatrix/actions/workflows/ci.yml/badge.svg)](https://github.com/lopatin2012/VerificatorDataMatrix/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/lopatin2012/VerificatorDataMatrix)](https://github.com/lopatin2012/VerificatorDataMatrix/releases/latest)
+[![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Flask](https://img.shields.io/badge/Flask-3.1-000000?logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
+[![OpenCV](https://img.shields.io/badge/OpenCV-5.0-5C3EE8?logo=opencv&logoColor=white)](https://opencv.org/)
+[![zxing-cpp](https://img.shields.io/badge/zxing--cpp-3.1-2B6CB0)](https://github.com/zxing-cpp/zxing-cpp)
+[![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)](deploy/docker-compose.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 Верификатор штрих-кода **GS1 DataMatrix** (греддинг по ISO/IEC 15415):
 поиск кода на изображении/в камере, декодирование содержимого,
 оценка качества нанесения и вывод результатов в удобном интерфейсе.
+
+## Скриншоты
+
+![Главный экран: результат проверки, шкала качества, ключевые параметры и данные GS1](assets/screenshots/dashboard.png)
+
+| Вкладка «Дефекты» | Вкладка «Отчёт» |
+| --- | --- |
+| ![Вкладка «Дефекты»: проблемный параметр и подсветка зоны](assets/screenshots/defects.png) | ![Вкладка «Отчёт»: текстовый отчёт и кнопка PDF](assets/screenshots/report.png) |
 
 ## Возможности
 
